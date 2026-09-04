@@ -89,14 +89,16 @@ describe('GET /project/translations/export', () => {
     expect(v3.body.translations[0]['zh-Hans']).toBe('你好');
   });
 
-  it('hides rows unused for more than 30 days, same as GET /translations', async () => {
+  it('includes rows unused for more than 30 days, unlike GET /translations', async () => {
+    // An export is a backup, or the way out: the 30-day window the table shows would
+    // silently drop every key no page asked for this month.
     const { key, user } = await projectFor();
     await createFrenchRow(key.key, { fr: 'Recent', last_used_at: daysAgo(2) });
     await createFrenchRow(key.key, { fr: 'Stale', last_used_at: daysAgo(60) });
 
     const res = await asUser(request(app()).get('/project/translations/export'), key.key, user.email);
 
-    expect(res.body.translations.map((t: { fr: string }) => t.fr)).toEqual(['Recent']);
+    expect(res.body.translations.map((t: { fr: string }) => t.fr)).toEqual(['Recent', 'Stale']);
   });
 
   it('never returns another project rows', async () => {

@@ -351,10 +351,12 @@ router.get(
 );
 
 /**
- * The same 30-day window `GET /translations` lists, rendered as a downloadable JSON file
- * rather than the `{ ok, data }` envelope every other route answers with — the body IS the
- * file a browser (or `curl -O`) saves. `?namespace=` narrows it to one namespace, for a
- * project that groups its keys that way.
+ * Every row of the project, rendered as a downloadable JSON file rather than the
+ * `{ ok, data }` envelope every other route answers with — the body IS the file a browser
+ * (or `curl -O`) saves. Unlike `GET /translations`, there is NO 30-day window here: an
+ * export is a backup, or the way out, and a key that no page asked for this month is still
+ * the user's data. `?namespace=` narrows it to one namespace, for a project that groups its
+ * keys that way.
  */
 router.get(
   '/translations/export',
@@ -396,9 +398,6 @@ router.get(
       where: {
         api_key: apiKeyInfos.key,
         source_lang: primaryLanguage,
-        last_used_at: {
-          gte: dayjs().subtract(30, 'day').format('YYYY-MM-DD'),
-        },
         ...(namespace ? { namespace } : {}),
       },
       orderBy: {
