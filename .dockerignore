@@ -1,0 +1,16 @@
+# Context for self-hosted/Dockerfile (built from the repository root).
+**/node_modules
+**/dist
+**/build
+**/coverage
+**/reports
+**/playwright-report
+**/test-results
+**/.env
+**/.env.*
+!**/.env.example
+**/*.db
+**/*.db-journal
+**/.cache
+api-express/prisma/sqlite
+.git

@@ -1,0 +1,381 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("POSTGRES_URL")
+}
+
+model TranslationsPrimaryFrench {
+  id                  Int                 @id @default(autoincrement())
+  fr                  String // french key
+  context             String              @default("")
+  namespace           String              @default("default") // fetch/storage partition; "default" = no namespace on the wire
+  en                  String? // english key
+  nl                  String? // dutch key
+  it                  String? // italian key
+  de                  String? // german key
+  es                  String? // spanish key
+  pl                  String? // polish key
+  pt                  String? // portuguese key
+  ro                  String? // romanian key
+  sv                  String? // swedish key
+  tr                  String? // turkish key
+  ja                  String? // japanese key
+  cn                  String? // chinese key
+  ru                  String? // russian key
+  ko                  String? // korean key
+  ar                  String? // arabic key
+  hu                  String? // hungarian key
+  cz                  String? // czech key
+  el                  String? // greek key
+  // UGC flow: comma-separated languages whose cells hold raw user-generated text (the row
+  // key `fr` is its AI translation). Empty string for regular rows.
+  origin_language     String              @default("")
+  api_key             String              @default("")
+  llm_tokens          Int                 @default(0)
+  group               String              @default("")
+  created_at          DateTime            @default(now())
+  updated_at          DateTime            @default(now()) @updatedAt
+  last_used_at        String?
+  TranslationsApiKeys TranslationsApiKeys @relation(fields: [api_key], references: [key])
+
+  @@unique([api_key, fr, context, namespace])
+  @@index([api_key, last_used_at])
+  @@index([api_key, namespace])
+}
+
+model TranslationsPrimaryEnglish {
+  id                  Int                 @id @default(autoincrement())
+  en                  String
+  context             String              @default("")
+  namespace           String              @default("default") // fetch/storage partition; "default" = no namespace on the wire
+  fr                  String?
+  nl                  String? // dutch key
+  it                  String? // italian key
+  de                  String? // german key
+  es                  String? // spanish key
+  pl                  String? // polish key
+  pt                  String? // portuguese key
+  ro                  String? // romanian key
+  sv                  String? // swedish key
+  tr                  String? // turkish key
+  ja                  String? // japanese key
+  cn                  String? // chinese key
+  ru                  String? // russian key
+  ko                  String? // korean key
+  ar                  String? // arabic key
+  hu                  String? // hungarian key
+  cz                  String? // czech key
+  el                  String? // greek key
+  // UGC flow: comma-separated languages whose cells hold raw user-generated text (the row
+  // key `en` is its AI translation). Empty string for regular rows.
+  origin_language     String              @default("")
+  api_key             String              @default("")
+  llm_tokens          Int                 @default(0)
+  group               String              @default("")
+  created_at          DateTime            @default(now())
+  updated_at          DateTime            @default(now()) @updatedAt
+  last_used_at        String?
+  TranslationsApiKeys TranslationsApiKeys @relation(fields: [api_key], references: [key])
+
+  @@unique([api_key, en, context, namespace])
+  @@index([api_key, last_used_at])
+  @@index([api_key, namespace])
+}
+
+model Translations {
+  id          Int    @id @default(autoincrement())
+  api_key     String @default("")
+  namespace   String @default("default") // fetch/storage partition; "default" = no namespace on the wire
+  context     String @default("")
+  // The language the key is written in — was the choice of table in v2.
+  source_lang String
+  source_text String
+  // sha256(source_text) hex. Indexed instead of source_text: a btree entry caps at
+  // 2704 bytes and real rows already exceed it (they survive only because Postgres
+  // compressed the index tuple).
+  source_hash String
+
+  t_ar      String? // Arabic (ar)
+  t_bn      String? // Bangla (bn)
+  t_ca      String? // Catalan (ca)
+  t_zh_hans String? // Chinese (Simplified) (zh-Hans)
+  t_zh_hant String? // Chinese (Traditional) (zh-Hant)
+  t_hr      String? // Croatian (hr)
+  t_cs      String? // Czech (cs)
+  t_da      String? // Danish (da)
+  t_nl      String? // Dutch (nl)
+  t_en      String? // English (en)
+  t_en_gb   String? // English (U.K.) (en-GB)
+  t_fi      String? // Finnish (fi)
+  t_fr      String? // French (fr)
+  t_fr_ca   String? // French (Canada) (fr-CA)
+  t_de      String? // German (de)
+  t_el      String? // Greek (el)
+  t_gu      String? // Gujarati (gu)
+  t_he      String? // Hebrew (he)
+  t_hi      String? // Hindi (hi)
+  t_hu      String? // Hungarian (hu)
+  t_id      String? // Indonesian (id)
+  t_it      String? // Italian (it)
+  t_ja      String? // Japanese (ja)
+  t_kn      String? // Kannada (kn)
+  t_ko      String? // Korean (ko)
+  t_ms      String? // Malay (ms)
+  t_ml      String? // Malayalam (ml)
+  t_mr      String? // Marathi (mr)
+  t_no      String? // Norwegian (no)
+  t_or      String? // Odia (or)
+  t_pl      String? // Polish (pl)
+  t_pt      String? // Portuguese (pt)
+  t_pt_br   String? // Portuguese (Brazil) (pt-BR)
+  t_pa      String? // Punjabi (pa)
+  t_ro      String? // Romanian (ro)
+  t_ru      String? // Russian (ru)
+  t_sk      String? // Slovak (sk)
+  t_sl      String? // Slovenian (sl)
+  t_es      String? // Spanish (es)
+  t_es_mx   String? // Spanish (Latin America) (es-MX)
+  t_sv      String? // Swedish (sv)
+  t_ta      String? // Tamil (ta)
+  t_te      String? // Telugu (te)
+  t_th      String? // Thai (th)
+  t_tr      String? // Turkish (tr)
+  t_uk      String? // Ukrainian (uk)
+  t_ur      String? // Urdu (ur)
+  t_vi      String? // Vietnamese (vi)
+
+  // UGC flow: comma-separated languages whose cells hold raw user-generated text
+  // (source_text is its AI translation). Empty string for regular rows.
+  origin_language     String              @default("")
+  llm_tokens          Int                 @default(0)
+  group               String              @default("")
+  created_at          DateTime            @default(now())
+  updated_at          DateTime            @default(now()) @updatedAt
+  last_used_at        String?
+  TranslationsApiKeys TranslationsApiKeys @relation(fields: [api_key], references: [key])
+
+  @@unique([api_key, source_lang, source_hash, context, namespace], map: "Translations_identity_key")
+  @@index([api_key, namespace], map: "Translations_api_key_namespace_idx")
+  // Serves the per-namespace max(updated_at) freshness probe on every GET.
+  @@index([api_key, namespace, updated_at(sort: Desc)], map: "Translations_freshness_idx")
+  @@index([api_key, last_used_at], map: "Translations_last_used_idx")
+}
+
+model TranslationsApiKeys {
+  // auto-generated
+  key                           String                       @id @default(nanoid()) // public key
+  private_key                   String                       @unique @default(nanoid()) // private key
+  // stripe
+  email                         String
+  stripe_customer_id            String?                      @default("")
+  stripe_sub_data               Json?
+  activated_at                  DateTime?
+  deactivated_at                DateTime?
+  // i18n-keyless
+  app_name                      String? // just to classify for the user
+  primary_language              String?
+  supported_languages           String?
+  // usage
+  total_consumed_tokens         Int                          @default(0)
+  current_month_consumed_tokens Int                          @default(0)
+  total_consumed_euros          Float                        @default(0)
+  current_month_consumed_euros  Float                        @default(0)
+  number_of_translations        Int                          @default(0)
+  number_of_requests            Int                          @default(0)
+  number_of_usage               Int                          @default(0)
+  // billing
+  // Where the people of this project manage what they pay for it. The product never bills:
+  // whoever creates the project (our shop, a self-hosted admin) may set it, and the
+  // dashboard only shows the link. Null on most self-hosted instances.
+  billing_url                   String?
+  translations_llm_tokens       Int                          @default(0)
+  running_monthly_usage         Int                          @default(0)
+  translations_tokens_euros     Int                          @default(0)
+  running_monthly_usage_euros   Int                          @default(0)
+  // technical
+  created_at                    DateTime                     @default(now())
+  updated_at                    DateTime                     @default(now()) @updatedAt
+  last_translation_updated_at   String?
+  Translations                  Translations[]
+  TranslationsPrimaryFrench     TranslationsPrimaryFrench[]
+  TranslationsPrimaryEnglish    TranslationsPrimaryEnglish[]
+  LLMRequests                   LLMRequest[]
+  Usage                         Usage[]
+  Invoice                       Invoice[]
+  UserProjects                  UserProjects[]
+}
+
+model UserProjects {
+  id                   String              @id @default(uuid())
+  email                String
+  translations_api_key String
+  created_at           DateTime            @default(now())
+  updated_at           DateTime            @default(now()) @updatedAt
+  TranslationsApiKeys  TranslationsApiKeys @relation(fields: [translations_api_key], references: [key])
+  User                 User                @relation(fields: [email], references: [email])
+}
+
+model CronJob {
+  id         String   @id @default(uuid())
+  unique_key String   @unique
+  name       String
+  active     Boolean  @default(true)
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+}
+
+model LLMRequest {
+  id                            String              @id @default(uuid())
+  apiKey                        String
+  user_request_primary_language String
+  user_request_target_languages String
+  user_response_object          Json
+  request_timestamp             DateTime            @default(now())
+  modelId                       String?
+  finishReason                  String?
+  promptTokens                  Int?
+  completionTokens              Int?
+  totalTokens                   Int?
+  totalEuros                    Float?
+  warnings                      Json?
+  response_id                   String?
+  response_timestamp            DateTime?
+  error                         String?
+  created_at                    DateTime            @default(now())
+  updated_at                    DateTime            @default(now()) @updatedAt
+  TranslationsApiKeys           TranslationsApiKeys @relation(fields: [apiKey], references: [key])
+
+  @@index([apiKey])
+}
+
+model Usage {
+  unique_id            String              @id @default(uuid())
+  translations_api_key String
+  translate_req        Int                 @default(0)
+  translations_req     Int                 @default(0)
+  created_at           DateTime            @default(now())
+  updated_at           DateTime            @default(now()) @updatedAt
+  TranslationsApiKeys  TranslationsApiKeys @relation(fields: [translations_api_key], references: [key])
+}
+
+model User {
+  email              String         @unique
+  // stripe
+  stripe_customer_id String?        @default("")
+  stripe_sub_data    Json?
+  activated_at       DateTime?
+  deactivated_at     DateTime?
+  // user
+  first_name         String?
+  last_name          String?
+  phone              String?
+  company_name       String?
+  company_address    String?
+  // new user token
+  new_user_token     String?        @default(nanoid())
+  // referral
+  referred_by_code   String?
+  referral_code      String?
+  // admin
+  is_admin           Boolean        @default(false)
+  created_at         DateTime       @default(now())
+  updated_at         DateTime       @default(now()) @updatedAt
+  UserProjects       UserProjects[]
+}
+
+model Password {
+  email      String   @unique
+  password   String
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+}
+
+model Invoice {
+  api_key                   String              @id
+  month                     String // YYYY-MM
+  translations_llm_tokens   Int                 @default(0)
+  usage                     Int                 @default(0)
+  translations_tokens_euros Int                 @default(0)
+  usage_euros               Int                 @default(0)
+  total_invoiced_euros      Int                 @default(0)
+  paid_at                   DateTime?
+  created_at                DateTime            @default(now())
+  updated_at                DateTime            @default(now()) @updatedAt
+  TranslationsApiKeys       TranslationsApiKeys @relation(fields: [api_key], references: [key])
+}
+
+// ---------------------------------------------------------------------------
+// OAuth 2.1 for the MCP server (see MCP_PLAN.md). The API is both the
+// authorization server and the resource server; an agent holds a token bound to
+// one user and one project. Codes and tokens are stored as sha256 hashes only.
+// ---------------------------------------------------------------------------
+
+// A client written by dynamic client registration (RFC 7591). MCP clients are
+// public clients (`token_endpoint_auth_method: 'none'`) and get no secret; the
+// secret, when there is one, is stored as issued because the SDK compares it
+// byte for byte.
+//
+// The list columns (`redirect_uris`, `grant_types`, `response_types`, and every `scopes`
+// below) are JSON-encoded arrays in a String, not Prisma lists: the self-hosted edition
+// runs this same schema on SQLite, which has no list columns. `service/oauth-provider.ts`
+// packs and unpacks them; nothing else reads them.
+model OAuthClient {
+  client_id                  String   @id
+  client_secret              String?
+  client_secret_expires_at   Int?
+  client_name                String?
+  redirect_uris              String   @default("[]")
+  grant_types                String   @default("[]")
+  response_types             String   @default("[]")
+  token_endpoint_auth_method String?
+  scope                      String?
+  created_at                 DateTime @default(now())
+}
+
+// A pending /authorize request, waiting for the consent page. It has to survive
+// a signup-plus-Stripe round trip, hence a 30 minute life.
+model OAuthAuthorizationRequest {
+  id             String   @id
+  client_id      String
+  redirect_uri   String
+  code_challenge String
+  state          String?
+  scopes         String   @default("[]")
+  resource       String?
+  created_at     DateTime @default(now())
+  expires_at     DateTime
+}
+
+model OAuthAuthorizationCode {
+  code_hash      String    @id
+  client_id      String
+  user_email     String
+  api_key        String
+  redirect_uri   String
+  code_challenge String
+  scopes         String    @default("[]")
+  resource       String?
+  created_at     DateTime  @default(now())
+  expires_at     DateTime
+  used_at        DateTime?
+}
+
+model OAuthToken {
+  access_token_hash  String    @id
+  refresh_token_hash String?   @unique
+  client_id          String
+  user_email         String
+  api_key            String
+  scopes             String    @default("[]")
+  created_at         DateTime  @default(now())
+  // When the access token stops working; the refresh token lives until `expires_at`.
+  access_expires_at  DateTime
+  expires_at         DateTime
+  revoked_at         DateTime?
+
+  @@index([user_email])
+  @@index([api_key])
+}

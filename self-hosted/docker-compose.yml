@@ -1,0 +1,29 @@
+# i18n-keyless — see README.md next to this file. With ONCE (https://once.com) you do not
+# need this file: point ONCE at the image and it handles the domain, TLS, updates, backups.
+#
+#   docker compose up -d
+#   open http://localhost:1800   # create the admin, then the AI key on Settings (no licence needed)
+#
+# An .env next to this file (see .env.example) can set any of it instead; a value from the
+# environment wins and is read-only in the dashboard.
+services:
+  i18n-keyless:
+    image: ghcr.io/ambroselli-io/i18n-keyless:latest
+    # To build from source instead of pulling the image:
+    #   docker compose build
+    build:
+      context: ..
+      dockerfile: self-hosted/Dockerfile
+    container_name: i18n-keyless
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - '${HOST_PORT:-1800}:80'
+    volumes:
+      # The SQLite database and the session secret. Back this up; it is everything.
+      - i18n-keyless-data:/storage
+
+volumes:
+  i18n-keyless-data:

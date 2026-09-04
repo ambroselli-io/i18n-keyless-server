@@ -1,0 +1,6 @@
+data
+.yarn
+# all .md files
+*.md
+*.htmlprisma/sqlite
+coverage

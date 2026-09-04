@@ -1,0 +1,353 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const generateObject = vi.hoisted(() => vi.fn());
+vi.mock('ai', () => ({ generateObject }));
+vi.mock('~/utils/ai-model', () => ({ translationModel: () => ({ modelId: 'mistral-small-latest' }) }));
+
+import { translateWithAI } from '~/utils/aiTranslation';
+import prisma from '~/prisma';
+import { createApiKey } from './helpers/factories';
+
+/** Shapes a generateObject result the way the Vercel AI SDK does. */
+const aiResult = (object: Record<string, string>) => ({
+  object,
+  response: { modelId: 'mistral-small-latest', id: 'resp-1', timestamp: new Date() },
+  finishReason: 'stop',
+  usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 },
+  warnings: [],
+});
+
+beforeEach(() => {
+  generateObject.mockReset();
+});
+
+describe('translateWithAI', () => {
+  it('returns early, without calling the model, when every target is the source', async () => {
+    const key = await createApiKey();
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr'],
+    });
+
+    expect(out).toEqual({});
+    expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it('drops the source language from the targets it asks for', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr', 'en'],
+    });
+
+    const prompt = generateObject.mock.calls[0][0].prompt;
+    expect(prompt).toContain('Translate from fr to: en.');
+    expect(prompt).not.toContain('to: fr, en');
+  });
+
+  it('returns the model translations unchanged for ordinary codes', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello', es: 'Hola' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en', 'es'],
+    });
+
+    expect(out).toEqual({ en: 'Hello', es: 'Hola' });
+  });
+
+  // v2 stored Chinese as `cn` and Czech as `cz`, so it pushed the model's own `cs`/`zh`
+  // back onto those. v3 spells them the model's way, so the remap inverts: `cs` and `gr`
+  // pass through, and only the v2 spellings are aliases now.
+  it('keeps the ISO codes the model returns, which are the v3 schema codes', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ cs: 'Ahoj', 'zh-Hant': '你好', gr: 'Γεια' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['cs', 'zh-Hant', 'el'],
+    });
+
+    expect(out).toEqual({ cs: 'Ahoj', 'zh-Hant': '你好', el: 'Γεια' });
+    expect(out.cz).toBeUndefined();
+    expect(out.cn).toBeUndefined();
+  });
+
+  // A bare `zh` says nothing about the script. It resolves to Simplified: that is what an
+  // unqualified "Chinese" means, and what v2's `cn` column held.
+  it('resolves a bare zh onto Simplified Chinese', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ zh: '你好' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['zh-Hans'],
+    });
+
+    expect(out).toEqual({ 'zh-Hans': '你好' });
+  });
+
+  // A v2 spelling from the model would have named no column at all in v3.
+  it('remaps the v2 spellings cn and cz onto their v3 codes', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ cn: '你好', cz: 'Ahoj' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['zh-Hans', 'cs'],
+    });
+
+    expect(out).toEqual({ 'zh-Hans': '你好', cs: 'Ahoj' });
+  });
+
+  it('drops a code with no column rather than spreading it into Prisma', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello', klingon: 'nuqneH' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(out).toEqual({ en: 'Hello' });
+  });
+
+  // Simplified and Traditional are not mutually readable, so the code alone is not enough
+  // to tell the model which one is wanted.
+  it('names Simplified and Traditional Chinese in the prompt', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ 'zh-Hant': '你好' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['zh-Hans', 'zh-Hant'],
+    });
+
+    const prompt = generateObject.mock.calls[0][0].prompt;
+    expect(prompt).toContain('zh-Hans (Chinese (Simplified');
+    expect(prompt).toContain('zh-Hant (Chinese (Traditional');
+    // the model must still key its answer by the bare codes
+    expect(prompt).toContain('as values: zh-Hans, zh-Hant.');
+  });
+
+  it('passes the context into the prompt, in French when the source is French', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: '8 AM' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: '8 heures',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+      context: 'heure du jour',
+    });
+
+    expect(generateObject.mock.calls[0][0].prompt).toContain('Context in french: heure du jour');
+  });
+
+  it('records the LLM request and bills the api key', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    const requests = await prisma.lLMRequest.findMany({ where: { apiKey: key.key } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].totalTokens).toBe(30);
+
+    const after = await prisma.translationsApiKeys.findUnique({ where: { key: key.key } });
+    expect(after?.total_consumed_tokens).toBe(30);
+    expect(after?.number_of_requests).toBe(1);
+    expect(after?.number_of_translations).toBe(1);
+  });
+
+  it('swallows a model failure, returning {} and logging the failed request', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValue(new Error('mistral exploded'));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(out).toEqual({});
+    const requests = await prisma.lLMRequest.findMany({ where: { apiKey: key.key } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].error).toMatch(/mistral exploded/);
+  });
+
+  it('does not bill the api key when the model failed', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValue(new Error('nope'));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    const after = await prisma.translationsApiKeys.findUnique({ where: { key: key.key } });
+    expect(after?.total_consumed_tokens).toBe(0);
+    expect(after?.number_of_requests).toBe(0);
+  });
+
+  it('labels the context in English when the source is not French', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ fr: '8 heures' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: '8 hours',
+      sourceLanguage: 'en',
+      targetLanguages: ['fr'],
+      context: 'time of day',
+    });
+
+    const prompt = generateObject.mock.calls[0][0].prompt;
+    expect(prompt).toContain('Context: time of day');
+    expect(prompt).not.toContain('Context in french');
+  });
+
+  it('omits the context clause entirely when none is given', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(generateObject.mock.calls[0][0].prompt).not.toContain('Context');
+  });
+
+  it('bills one translation per target language', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello', es: 'Hola', de: 'Hallo' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en', 'es', 'de'],
+    });
+
+    const after = await prisma.translationsApiKeys.findUnique({ where: { key: key.key } });
+    expect(after?.number_of_translations).toBe(3);
+  });
+
+  it('coalesces concurrent identical calls into one model call', async () => {
+    const key = await createApiKey();
+    generateObject.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return aiResult({ en: 'Hello' });
+    });
+
+    const params = {
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr' as const,
+      targetLanguages: ['en' as const],
+    };
+    const results = await Promise.all([
+      translateWithAI(params),
+      translateWithAI(params),
+      translateWithAI(params),
+    ]);
+
+    expect(generateObject).toHaveBeenCalledTimes(1);
+    for (const result of results) expect(result).toEqual({ en: 'Hello' });
+  });
+
+  it('never pre-limits: a burst of unique keys all reach the model concurrently', async () => {
+    const key = await createApiKey();
+    let active = 0;
+    let peak = 0;
+    generateObject.mockImplementation(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return aiResult({ en: 'Hello' });
+    });
+
+    const results = await Promise.all(
+      Array.from({ length: 25 }, (_, i) =>
+        translateWithAI({
+          i18nKeylessApiKey: key.key,
+          key: `Message unique ${i}`,
+          sourceLanguage: 'fr',
+          targetLanguages: ['en'],
+        }),
+      ),
+    );
+
+    expect(generateObject).toHaveBeenCalledTimes(25); // unique keys never coalesce
+    expect(peak).toBe(25); // no queue of our own — Mistral decides what it can take
+    for (const result of results) expect(result).toEqual({ en: 'Hello' });
+  });
+
+  it('rides out a Mistral rate limit: 429s are retried until they pass', async () => {
+    const key = await createApiKey();
+    const rateLimitError = Object.assign(new Error('rate limited'), { statusCode: 429 });
+    generateObject
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(rateLimitError)
+      .mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour sous la tempête',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(out).toEqual({ en: 'Hello' });
+    expect(generateObject).toHaveBeenCalledTimes(5); // 4 rejections survived, 5th passed
+  });
+
+  it('gives up on a persistent non-429 failure after the short schedule', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValue(Object.assign(new Error('boom'), { statusCode: 500 }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour cassé',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(out).toEqual({}); // graceful fallback, the row stays translatable later
+    expect(generateObject).toHaveBeenCalledTimes(3); // 1 attempt + 2 retries
+  });
+});

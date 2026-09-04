@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedSideEffectImports": true,
+    "baseUrl": ".",
+    "paths": {
+      "@app/*": ["./src/*"],
+      "@api/*": ["../api-express/*"],
+      "~/*": ["../api-express/src/*"]
+    }
+  },
+  // The API's types are imported through `@api` / `~`, so its files are typechecked here too
+  // — they resolve `@prisma/client` and `i18n-keyless-core` from api-express/node_modules.
+  "include": [
+    "src/**/*",
+    "../api-express/src/types/**/*",
+    "../api-express/src/utils/langs.ts",
+    "../api-express/src/utils/translation-row.ts",
+    "../api-express/src/utils/ai-providers.ts"
+  ]
+}
