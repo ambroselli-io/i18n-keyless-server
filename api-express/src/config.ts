@@ -1,11 +1,12 @@
+import crypto from 'node:crypto';
 import dayjs from 'dayjs';
 
 // dev: "localhost:PORT"
 // prod: "https://your-domain.com,/\.your-domain\.com$/"
 const CORS_ORIGINS = process.env.CORS_ORIGINS?.split(',') ?? [];
-// JWT-signing secret. Set SECRET in the environment in production; the fallback only
-// exists so existing sessions keep working until the env variable is deployed.
-const SECRET = process.env.SECRET || 'aslkdnflaskmflsakmpasdvmasldkfm';
+// JWT-signing & encryption secret. Docker: entrypoint.sh persists one on the volume.
+// Outside Docker: set SECRET in the environment; the random fallback is ephemeral.
+const SECRET = process.env.SECRET || crypto.randomBytes(32).toString('hex');
 
 const APP_NAME = 'i18n-keyless';
 const COOKIE_NAME = 'i18nkeyless_express_jwt';

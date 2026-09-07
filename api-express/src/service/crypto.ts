@@ -1,9 +1,10 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import { SECRET } from '~/config.ts';
 
 const algorithm = 'aes-256-ctr';
 
-const ENCRYPTION_KEY = crypto.scryptSync(process.env.SECRET ?? 'not-so-secret', 'salt', 32);
+const ENCRYPTION_KEY = crypto.scryptSync(SECRET, 'salt', 32);
 
 const IV_LENGTH = 16;
 

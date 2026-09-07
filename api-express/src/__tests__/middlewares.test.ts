@@ -26,7 +26,7 @@ describe('catchErrors', () => {
     const res = await request(app).get('/boom');
 
     expect(res.status).toBe(500);
-    expect(res.body.code).toBe('SERVER_ERROR');
+    expect(res.body.error_code).toBe('SERVER_ERROR');
   });
 
   it('forwards a synchronous throw too', async () => {
@@ -55,20 +55,26 @@ describe('catchErrors', () => {
 });
 
 describe('notFound', () => {
-  it('turns an unmatched url into a 404 carrying the full url', async () => {
+  it('returns a 404 JSON response with the path', async () => {
     const app = express();
     app.use(notFound);
-    const seen: CustomError[] = [];
-    app.use((err: CustomError, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      seen.push(err);
-      res.status(err.status ?? 500).send({ error: err.message });
-    });
 
-    const res = await request(app).get('/nope/at/all');
+    const res = await request(app).get('/nope/at/all').set('Accept', 'application/json');
 
     expect(res.status).toBe(404);
-    expect(seen[0].status).toBe(404);
-    expect(seen[0].message).toContain('/nope/at/all');
+    expect(res.body.error_code).toBe('NOT_FOUND');
+    expect(res.body.path).toBe('/nope/at/all');
+  });
+
+  it('returns markdown when the client prefers it', async () => {
+    const app = express();
+    app.use(notFound);
+
+    const res = await request(app).get('/nope').set('Accept', 'text/markdown');
+
+    expect(res.status).toBe(404);
+    expect(res.headers['content-type']).toContain('text/markdown');
+    expect(res.text).toContain('# 404');
   });
 });
 

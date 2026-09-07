@@ -5,4 +5,6 @@ export interface CustomError extends Error {
    * instead of the generic apology. Only ever set on errors we throw on purpose.
    */
   expose?: boolean;
+  /** Machine-readable error code for agent consumption. */
+  errorCode?: string;
 }

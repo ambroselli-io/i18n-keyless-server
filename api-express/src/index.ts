@@ -10,7 +10,7 @@ import logger from 'morgan';
 import passport from './middlewares/passport';
 
 import { APP_URL, ENVIRONMENT, PORT, SENTRY_KEY, VERSION } from './config.ts';
-import { sendError } from './middlewares/errors.ts';
+import { catchErrors, notFound, sendError } from './middlewares/errors.ts';
 import { capture } from './third-parties/sentry.ts';
 import { announceSettings, appUrl } from './service/instance-settings.ts';
 import { mountDashboard } from './service/dashboard.ts';
@@ -21,7 +21,8 @@ import usersRouter from './controllers/users.ts';
 import userRouter from './controllers/user.ts';
 import projectRouter from './controllers/project.ts';
 import oauthRouter, { oauthProtocolRouter } from './controllers/oauth.ts';
-import mcpRouter from './controllers/mcp.ts';
+import mcpRouter, { loadDocs } from './controllers/mcp.ts';
+import openapiRouter from './controllers/openapi.ts';
 
 import packageJson from '../package.json';
 import { getAllTranslations } from '../scripts/get-all-translations.ts';
@@ -80,6 +81,30 @@ app.get('/up', (_req, res) => {
 app.get('/config.js', async (req, res) => {
   res.send({ VERSION });
 });
+
+// Machine-readable API surface for agents.
+app.use('/openapi.json', cors(), openapiRouter);
+
+// Markdown content negotiation: Accept: text/markdown on the root returns the llms.txt docs.
+app.get('/', (req, res, next) => {
+  if (!req.accepts('text/markdown')) return next();
+  res.set('Content-Type', 'text/markdown; charset=utf-8');
+  res.set('Vary', 'Accept');
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.redirect(301, 'https://docs.i18n-keyless.com/llms.txt');
+});
+
+// Serve llms.txt directly from the API too, fetched from the docs site.
+app.get(
+  '/llms.txt',
+  cors(),
+  catchErrors(async (_req: express.Request, res: express.Response) => {
+    const docs = await loadDocs();
+    res.set('Content-Type', 'text/markdown; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.send(docs.text);
+  }),
+);
 
 // Add header with API version to compare with client.
 // app.use((_req, res, next) => {
@@ -159,6 +184,7 @@ async function start() {
   // `/` and every other unmatched path is the dashboard, served from this same origin.
   // Absent in development when the dashboard runs on its own Vite server.
   await mountDashboard(app);
+  app.use(notFound);
   app.use(Sentry.Handlers.errorHandler());
   app.use(sendError);
 
