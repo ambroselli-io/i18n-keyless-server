@@ -23,5 +23,6 @@ the shared helpers.
 | `helpers/fixtures.ts` | `aProject`, `aTranslation`, `projectsPayload`, `translationsPayload`.      |
 | `helpers/queries.ts`  | `visibleText` and friends, which skip the hidden copy of each table cell.  |
 | `helpers/setup.ts`    | Runs automatically: jsdom gaps, `alert`, localStorage, the user store, `fetch`. |
+| `api-routes.test.ts`  | Every `API.<method>({ path })` in `src/` is a route `api-express` serves (read from its source). |
 
 An unmocked request throws and names itself, by design.

@@ -1300,3 +1300,71 @@ describe('Jumping to a letter that is filtered out of the table', () => {
 // buttons only run past the 1000-row page size. Rendering 1001 rows in jsdom takes about
 // 50 seconds per test, against a whole-suite time of ten. Two edge branches in a component
 // that is due to be rewritten for TanStack Start are not worth a hundredfold slowdown.
+
+describe('a plural / select cell (ICU message)', () => {
+  const RU = '{count, plural, one {{count} товар} few {{count} товара} many {{count} товаров} other {{count} товара}}';
+
+  function pluralRow() {
+    return translationsPayload({
+      translations: [
+        aTranslation({
+          id: 1,
+          fr: '{count, plural, one {{count} article} many {{count} articles} other {{count} articles}}',
+          en: '{count, plural, one {{count} item} other {{count} items}}',
+        }),
+      ],
+      primaryLanguage: 'fr',
+      supportedLanguages: ['fr', 'en'],
+      apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+    });
+  }
+
+  it('shows one line per form instead of the raw message', async () => {
+    mockRoute('GET', '/project/translations', pluralRow());
+    await showTranslations();
+    expect(await findVisibleText('{count} item')).toBeInTheDocument();
+    expect(await findVisibleText('{count} items')).toBeInTheDocument();
+    expect(screen.queryByText(/count, plural/)).not.toBeInTheDocument();
+  });
+
+  it('edits one form and saves the whole message back', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', pluralRow());
+    mockRoute('PUT', '/project/translations/1', { ok: true });
+
+    await showTranslations();
+    await user.click(await findVisibleText('{count} items'));
+    const one = screen.getByRole('textbox', { name: 'one (singular) form' });
+    expect(one).toHaveValue('{count} item');
+    expect(screen.getByRole('textbox', { name: 'other (plural) form' })).toHaveValue('{count} items');
+    await user.clear(one);
+    await user.type(one, 'One item');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(requestsFor('PUT', '/project/translations/1')).toHaveLength(1));
+    expect(requestsFor('PUT', '/project/translations/1')[0].body).toEqual({
+      language: 'en',
+      value: '{count, plural, one {One item} other {{count} items}}',
+    });
+    expect(await findVisibleText('One item')).toBeInTheDocument();
+  });
+
+  it('keeps a message it cannot split as a plain text cell', async () => {
+    const user = userEvent.setup();
+    const nested = '{gender, select, female {{count, plural, one {a} other {b}}} other {{count, plural, one {a} other {b}}}}';
+    mockRoute(
+      'GET',
+      '/project/translations',
+      translationsPayload({
+        translations: [aTranslation({ id: 1, fr: 'Bonjour', en: nested })],
+        primaryLanguage: 'fr',
+        supportedLanguages: ['fr', 'en'],
+        apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+      }),
+    );
+    await showTranslations();
+    await user.click(await findVisibleText(nested));
+    expect(screen.getByRole('textbox')).toHaveValue(nested);
+    void RU;
+  });
+});

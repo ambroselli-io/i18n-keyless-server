@@ -159,6 +159,30 @@ describe('the endpoint', () => {
     expect(names).toContain('search_docs');
   });
 
+  it('lists in public exactly the tools a full grant is offered, with the scope that gates each', async () => {
+    // PUBLIC_TOOLS in controllers/mcp.ts is a hand-written copy of the registerTool calls.
+    // This is the only place the two are compared: a tool added to one and not the other
+    // fails here.
+    const listing = (await request(app()).get('/mcp/tools')).body.tools as Array<{
+      name: string;
+      scope: string;
+    }>;
+    const scopes = { 'i18n:read': ['i18n:read'], 'i18n:write': ['i18n:read', 'i18n:write'] } as const;
+    const registered = await listTools((await project()).token);
+    expect(listing.map((t) => t.name).sort()).toEqual(registered);
+
+    for (const [scope, grant] of Object.entries(scopes)) {
+      const offered = await listTools((await project(grant)).token);
+      const listedUnder = listing.filter((t) => t.scope === scope).map((t) => t.name);
+      for (const name of listedUnder) {
+        expect(
+          offered,
+          `${name} is listed under ${scope} but a ${grant.join('+')} grant is not offered it`,
+        ).toContain(name);
+      }
+    }
+  });
+
   it('answers initialize without a session id', async () => {
     const { token } = await project();
     const res = await rpc(token, 'initialize', {

@@ -108,7 +108,10 @@ app.get(
 
 app.use((_req, res, next) => {
   res.header('API-Version', '3');
-  res.header('Access-Control-Expose-Headers', 'API-Version, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After');
+  res.header(
+    'Access-Control-Expose-Headers',
+    'API-Version, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After',
+  );
   next();
 });
 

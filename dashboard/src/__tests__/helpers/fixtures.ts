@@ -41,6 +41,7 @@ const ROW_METADATA_KEYS = new Set([
   'namespace',
   'languages',
   'origin_language',
+  'reviewed_languages',
   'source_lang',
   'source_text',
   'created_at',

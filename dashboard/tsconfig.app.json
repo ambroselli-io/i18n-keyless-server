@@ -35,6 +35,8 @@
     "../api-express/src/types/**/*",
     "../api-express/src/utils/langs.ts",
     "../api-express/src/utils/translation-row.ts",
-    "../api-express/src/utils/ai-providers.ts"
+    "../api-express/src/utils/ai-providers.ts",
+    // The API's route inventory, read by src/__tests__/api-routes.test.ts.
+    "../api-express/src/__tests__/helpers/routes.ts"
   ]
 }

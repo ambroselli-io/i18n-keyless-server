@@ -12,7 +12,7 @@ import {
   type V3Lang,
   type WireLang,
 } from '~/utils/langs';
-import { toWireLangs } from '~/utils/translation-row';
+import { toWireLangs, withReviewed } from '~/utils/translation-row';
 
 /**
  * What a signed-in human can do to a project from the dashboard, as plain functions.
@@ -54,6 +54,9 @@ export async function projectLanguages(apiKeyInfos: TranslationsApiKeys, dialect
  * A row is addressed by (id, api_key) alone. v2 also branched on the project's primary
  * language, because that chose the table — and silently did nothing when it was neither
  * fr nor en. There is one table now, so the branch is gone with it.
+ *
+ * A value a person typed is a value a person reviewed: the language joins
+ * `reviewed_languages` in the same write, so the review flow does not ask twice.
  */
 export async function overrideTranslation({
   apiKey,
@@ -66,15 +69,46 @@ export async function overrideTranslation({
   language: WireLang;
   value: string;
 }) {
+  const lang = toV3(language);
+  const current = await prisma.translations.findFirst({
+    where: { id, api_key: apiKey },
+    select: { reviewed_languages: true },
+  });
   const row = await prisma.translations.update({
     where: { id, api_key: apiKey },
-    data: { [langColumn(toV3(language))]: value } as Partial<Record<LangColumn, string>>,
+    data: {
+      [langColumn(lang)]: value,
+      reviewed_languages: withReviewed(current?.reviewed_languages, [lang], true),
+    } as Partial<Record<LangColumn, string>> & { reviewed_languages: string },
   });
   await prisma.translationsApiKeys.update({
     where: { key: apiKey },
     data: { last_translation_updated_at: `${Date.now()}` },
   });
   return row;
+}
+
+/**
+ * Mark the cells of one row as reviewed by a human, or take the mark back. No cache stamp:
+ * the review changes nothing a client renders.
+ */
+export async function setTranslationsReviewed({
+  apiKey,
+  id,
+  languages,
+  reviewed,
+}: {
+  apiKey: string;
+  id: number;
+  languages: readonly WireLang[];
+  reviewed: boolean;
+}) {
+  const current = await prisma.translations.findFirst({ where: { id, api_key: apiKey } });
+  if (!current) return null;
+  return prisma.translations.update({
+    where: { id, api_key: apiKey },
+    data: { reviewed_languages: withReviewed(current.reviewed_languages, languages.map(toV3), reviewed) },
+  });
 }
 
 export async function deleteTranslation({ apiKey, id }: { apiKey: string; id: number }) {

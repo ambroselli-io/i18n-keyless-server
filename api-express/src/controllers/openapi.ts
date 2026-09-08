@@ -95,6 +95,18 @@ function buildSpec() {
                       additionalProperties: { type: 'string' },
                       description: 'Override values, keyed by language code',
                     },
+                    plural: {
+                      type: 'string',
+                      enum: ['cardinal', 'ordinal'],
+                      description:
+                        'The key is rendered with a count: every cell (the primary language included) becomes an ICU plural (cardinal) or selectordinal (ordinal) message on the variable `count`, with exactly the CLDR categories of its language. The client picks a branch with Intl.PluralRules.',
+                    },
+                    select: {
+                      type: 'object',
+                      additionalProperties: { type: 'string' },
+                      description:
+                        'The current value of each select variable the key is rendered with, e.g. { "gender": "female" }. Every cell becomes an ICU select message naming every value seen so far plus `other`; a new value extends the row. At most 2 variables, 10 values each; names and values are identifiers.',
+                    },
                   },
                 },
               },
@@ -132,6 +144,50 @@ function buildSpec() {
           },
         },
       },
+      '/translate/last-used-translations': {
+        post: {
+          operationId: 'reportTranslationsUsage',
+          summary: 'Report which translations a client rendered (usage analytics)',
+          description:
+            'Sent by every SDK once per init (devices) or on a 10 s debounce (servers). Stamps last_used_at on ' +
+            'the named rows so the dashboard can show what is still in use. Unknown keys are ignored.',
+          tags: ['Translations'],
+          security: [{ bearerApiKey: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['primaryLanguage'],
+                  properties: {
+                    primaryLanguage: {
+                      type: 'string',
+                      description: 'Must equal the project primary language',
+                    },
+                    translationsUsageByNamespace: {
+                      type: 'object',
+                      description: 'namespace → { "key__context": "YYYY-MM-DD" } (clients >= 2.4.1)',
+                      additionalProperties: { type: 'object', additionalProperties: { type: 'string' } },
+                    },
+                    translationsUsage: {
+                      type: 'object',
+                      description: 'Legacy flat map for the default namespace (clients < 2.4.1)',
+                      additionalProperties: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': { description: 'Recorded', ...jsonContent({ $ref: '#/components/schemas/OkResponse' }) },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+            '429': { $ref: '#/components/responses/TooManyRequests' },
+          },
+        },
+      },
       '/mcp': {
         post: {
           operationId: 'mcpEndpoint',
@@ -162,6 +218,43 @@ function buildSpec() {
               ...jsonContent({ $ref: '#/components/schemas/ErrorResponse' }),
             },
             '429': { $ref: '#/components/responses/TooManyRequests' },
+          },
+        },
+      },
+      '/mcp/tools': {
+        get: {
+          operationId: 'listMcpTools',
+          summary: 'Public MCP tool listing (no auth)',
+          description:
+            'What the MCP server offers, so an agent can decide before it authenticates. Cached one hour.',
+          tags: ['MCP'],
+          responses: {
+            '200': {
+              description: 'Server name, auth hint and the tools with their scope',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  version: { type: 'string' },
+                  description: { type: 'string' },
+                  auth: {
+                    type: 'object',
+                    properties: { type: { type: 'string' }, authorization_server: { type: 'string' } },
+                  },
+                  tools: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        name: { type: 'string' },
+                        scope: { type: 'string', enum: [...SCOPES] },
+                        description: { type: 'string' },
+                      },
+                    },
+                  },
+                },
+              }),
+            },
           },
         },
       },
@@ -205,7 +298,11 @@ function buildSpec() {
                   type: 'object',
                   properties: {
                     license_key: { type: 'string', nullable: true },
-                    ai_provider: { type: 'string', nullable: true, enum: ['mistral', 'openai', 'anthropic', 'google', 'openai-compatible'] },
+                    ai_provider: {
+                      type: 'string',
+                      nullable: true,
+                      enum: ['mistral', 'openai', 'anthropic', 'google', 'openai-compatible'],
+                    },
                     ai_model: { type: 'string', nullable: true },
                     ai_api_key: { type: 'string', nullable: true },
                     ai_base_url: { type: 'string', nullable: true },
@@ -382,7 +479,12 @@ function buildSpec() {
           tags: ['Project'],
           security: [{ jwtCookie: [], bearerApiKey: [] }],
           parameters: [
-            { name: 'namespace', in: 'query', schema: { type: 'string' }, description: 'Limit to one namespace' },
+            {
+              name: 'namespace',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'Limit to one namespace',
+            },
           ],
           responses: {
             '200': {
@@ -408,9 +510,7 @@ function buildSpec() {
           summary: 'Override one language of a translation',
           tags: ['Project'],
           security: [{ jwtCookie: [], bearerApiKey: [] }],
-          parameters: [
-            { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
-          ],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
           requestBody: {
             required: true,
             content: {
@@ -440,9 +540,7 @@ function buildSpec() {
           summary: 'Delete a translation row',
           tags: ['Project'],
           security: [{ jwtCookie: [], bearerApiKey: [] }],
-          parameters: [
-            { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
-          ],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
           responses: {
             '200': {
               description: 'Deleted',
@@ -450,6 +548,50 @@ function buildSpec() {
             },
             '400': { $ref: '#/components/responses/BadRequest' },
             '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/project/translations/{id}/review': {
+        put: {
+          operationId: 'reviewTranslation',
+          summary: 'Mark languages of a translation as reviewed by a human (or not)',
+          description:
+            'Human review flow of the dashboard. `reviewed_languages` on the row lists the languages a person checked; the AI clears a language from it whenever it rewrites that cell, and an override from the dashboard sets it.',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['languages', 'reviewed'],
+                  properties: {
+                    languages: { type: 'array', items: langEnum, minItems: 1 },
+                    reviewed: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'The row after the change',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  ok: { type: 'boolean' },
+                  data: {
+                    type: 'object',
+                    properties: { translation: { $ref: '#/components/schemas/TranslationRow' } },
+                  },
+                },
+              }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+            '404': { $ref: '#/components/responses/NotFound' },
           },
         },
       },
@@ -703,6 +845,25 @@ function buildSpec() {
           },
         },
       },
+      '/users/count': {
+        get: {
+          operationId: 'countProjects',
+          summary: 'Number of projects on this instance',
+          tags: ['System'],
+          responses: {
+            '200': {
+              description: 'The count',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  ok: { const: true },
+                  data: { type: 'object', properties: { count: { type: 'integer' } } },
+                },
+              }),
+            },
+          },
+        },
+      },
       '/up': {
         get: {
           operationId: 'healthCheck',
@@ -725,7 +886,9 @@ function buildSpec() {
           responses: {
             '200': {
               description: 'The OpenAPI 3.1 specification',
-              content: { 'application/json': { schema: { type: 'object', description: 'OpenAPI 3.1 document' } } },
+              content: {
+                'application/json': { schema: { type: 'object', description: 'OpenAPI 3.1 document' } },
+              },
             },
           },
         },
@@ -743,22 +906,116 @@ function buildSpec() {
           },
         },
       },
+      '/.well-known/oauth-protected-resource/mcp': {
+        get: {
+          operationId: 'oauthProtectedResourceMetadata',
+          summary: 'OAuth 2.1 protected resource metadata (RFC 9728) for /mcp',
+          tags: ['OAuth'],
+          responses: {
+            '200': {
+              description: 'Resource metadata: the resource URL, its authorization server and the scopes',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  resource: { type: 'string', format: 'uri' },
+                  authorization_servers: { type: 'array', items: { type: 'string', format: 'uri' } },
+                  scopes_supported: { type: 'array', items: { type: 'string' } },
+                  resource_name: { type: 'string' },
+                },
+              }),
+            },
+          },
+        },
+      },
       '/authorize': {
         get: {
           operationId: 'oauthAuthorize',
           summary: 'OAuth 2.1 authorization endpoint',
           tags: ['OAuth'],
           parameters: [
-            { name: 'response_type', in: 'query', required: true, schema: { type: 'string', enum: ['code'] } },
+            {
+              name: 'response_type',
+              in: 'query',
+              required: true,
+              schema: { type: 'string', enum: ['code'] },
+            },
             { name: 'client_id', in: 'query', required: true, schema: { type: 'string' } },
             { name: 'redirect_uri', in: 'query', required: true, schema: { type: 'string', format: 'uri' } },
             { name: 'scope', in: 'query', schema: { type: 'string' } },
             { name: 'state', in: 'query', schema: { type: 'string' } },
             { name: 'code_challenge', in: 'query', required: true, schema: { type: 'string' } },
-            { name: 'code_challenge_method', in: 'query', required: true, schema: { type: 'string', enum: ['S256'] } },
+            {
+              name: 'code_challenge_method',
+              in: 'query',
+              required: true,
+              schema: { type: 'string', enum: ['S256'] },
+            },
           ],
           responses: {
             '302': { description: 'Redirect to consent page' },
+          },
+        },
+        post: {
+          operationId: 'oauthAuthorizePost',
+          summary: 'OAuth 2.1 authorization endpoint (form-encoded variant)',
+          description: 'The same parameters as GET, sent as a form body.',
+          tags: ['OAuth'],
+          requestBody: {
+            required: true,
+            content: {
+              'application/x-www-form-urlencoded': {
+                schema: {
+                  type: 'object',
+                  required: [
+                    'response_type',
+                    'client_id',
+                    'redirect_uri',
+                    'code_challenge',
+                    'code_challenge_method',
+                  ],
+                  properties: {
+                    response_type: { type: 'string', enum: ['code'] },
+                    client_id: { type: 'string' },
+                    redirect_uri: { type: 'string', format: 'uri' },
+                    scope: { type: 'string' },
+                    state: { type: 'string' },
+                    code_challenge: { type: 'string' },
+                    code_challenge_method: { type: 'string', enum: ['S256'] },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '302': { description: 'Redirect to consent page' },
+          },
+        },
+      },
+      '/revoke': {
+        post: {
+          operationId: 'oauthRevoke',
+          summary: 'OAuth 2.1 token revocation (RFC 7009)',
+          tags: ['OAuth'],
+          requestBody: {
+            required: true,
+            content: {
+              'application/x-www-form-urlencoded': {
+                schema: {
+                  type: 'object',
+                  required: ['token'],
+                  properties: {
+                    token: { type: 'string' },
+                    token_type_hint: { type: 'string', enum: ['access_token', 'refresh_token'] },
+                    client_id: { type: 'string' },
+                    client_secret: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': { description: 'Revoked (also when the token was already unknown)' },
+            '400': { $ref: '#/components/responses/BadRequest' },
           },
         },
       },
@@ -873,7 +1130,10 @@ function buildSpec() {
           properties: {
             ok: { const: false },
             error: { type: 'string', description: 'Human-readable error message' },
-            error_code: { type: 'string', description: 'Machine-readable error code (e.g. BAD_REQUEST, NOT_FOUND, RATE_LIMITED)' },
+            error_code: {
+              type: 'string',
+              description: 'Machine-readable error code (e.g. BAD_REQUEST, NOT_FOUND, RATE_LIMITED)',
+            },
             data: { description: 'Null or partial data for the client to recover' },
             message: { type: 'string' },
           },
@@ -889,14 +1149,19 @@ function buildSpec() {
               properties: {
                 translations: {
                   type: 'object',
-                  description: 'Keyed by language code; each value is a dictionary of source_text → translated_text',
+                  description:
+                    'Keyed by language code; each value is a dictionary of source_text → translated_text',
                   additionalProperties: {
                     type: 'object',
                     additionalProperties: { type: 'string' },
                   },
                 },
                 uniqueId: { type: 'string', description: 'Device/session unique id for analytics' },
-                lastRefresh: { type: 'string', nullable: true, description: 'Epoch ms of this payload, to pass as last_refresh next time' },
+                lastRefresh: {
+                  type: 'string',
+                  nullable: true,
+                  description: 'Epoch ms of this payload, to pass as last_refresh next time',
+                },
               },
             },
             error: { type: 'string' },
@@ -933,8 +1198,16 @@ function buildSpec() {
             context: { type: 'string' },
             namespace: { type: 'string' },
             origin_language: { type: 'string' },
+            reviewed_languages: {
+              type: 'string',
+              description: 'Comma-separated languages a human reviewed on the dashboard',
+            },
           },
-          additionalProperties: { type: 'string', nullable: true, description: 'Language code → translated text' },
+          additionalProperties: {
+            type: 'string',
+            nullable: true,
+            description: 'Language code → translated text',
+          },
         },
         InstanceResponse: {
           type: 'object',
@@ -943,15 +1216,28 @@ function buildSpec() {
             ok: { type: 'boolean' },
             data: {
               type: 'object',
-              required: ['needs_setup', 'version', 'licensed', 'ai_configured', 'project_count', 'free_project_limit'],
+              required: [
+                'needs_setup',
+                'version',
+                'licensed',
+                'ai_configured',
+                'project_count',
+                'free_project_limit',
+              ],
               properties: {
-                needs_setup: { type: 'boolean', description: 'True when the first account still has to be created' },
+                needs_setup: {
+                  type: 'boolean',
+                  description: 'True when the first account still has to be created',
+                },
                 version: { type: 'string' },
                 sentry_dsn: { type: 'string', nullable: true },
                 licensed: { type: 'boolean', description: 'Whether a valid lifetime licence is present' },
                 ai_configured: { type: 'boolean', description: 'Whether the AI provider has a key' },
                 project_count: { type: 'integer' },
-                free_project_limit: { type: 'integer', description: 'How many projects the free edition allows' },
+                free_project_limit: {
+                  type: 'integer',
+                  description: 'How many projects the free edition allows',
+                },
               },
             },
           },
@@ -1058,7 +1344,10 @@ function buildSpec() {
               properties: {
                 primaryLanguage: { type: 'string', nullable: true },
                 supportedLanguages: { type: 'array', items: { type: 'string' } },
-                canChangePrimary: { type: 'boolean', description: 'True while the project has no translation rows' },
+                canChangePrimary: {
+                  type: 'boolean',
+                  description: 'True while the project has no translation rows',
+                },
               },
             },
             error: { type: 'string' },
@@ -1129,7 +1418,10 @@ function buildSpec() {
           properties: {
             jsonrpc: { const: '2.0' },
             id: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
-            method: { type: 'string', description: 'MCP method (initialize, tools/list, tools/call, resources/read, …)' },
+            method: {
+              type: 'string',
+              description: 'MCP method (initialize, tools/list, tools/call, resources/read, …)',
+            },
             params: { type: 'object', description: 'Method-specific parameters' },
           },
         },

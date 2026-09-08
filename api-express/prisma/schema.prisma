@@ -150,6 +150,9 @@ model Translations {
   // UGC flow: comma-separated languages whose cells hold raw user-generated text
   // (source_text is its AI translation). Empty string for regular rows.
   origin_language     String              @default("")
+  // Human review: comma-separated languages whose cell a person checked on the dashboard.
+  // A language leaves the list whenever the AI rewrites its cell. Empty string = nothing reviewed.
+  reviewed_languages  String              @default("")
   llm_tokens          Int                 @default(0)
   group               String              @default("")
   created_at          DateTime            @default(now())

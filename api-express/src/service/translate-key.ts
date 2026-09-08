@@ -16,7 +16,21 @@ import {
   type V3Lang,
   type WireLang,
 } from '~/utils/langs';
-import { rowLimitsError, sourceHash, toWireRow, type WireTranslationRow } from '~/utils/translation-row';
+import {
+  rowLimitsError,
+  sourceHash,
+  toWireRow,
+  withReviewed,
+  type WireTranslationRow,
+} from '~/utils/translation-row';
+import {
+  mergeSpecs,
+  messageSatisfies,
+  specError,
+  specFromMessage,
+  specFromRequest,
+  type PluralType,
+} from '~/utils/icu-message';
 
 /**
  * One key, translated: the cache-miss → Mistral → row-write flow behind `POST /translate`.
@@ -40,6 +54,17 @@ export type TranslateKeyInput = {
   /** UGC flow: the language `key` is written in, when it is not the primary one. */
   originLanguage?: WireLang;
   forceTemporary?: Partial<Record<WireLang, string>>;
+  /**
+   * Plurals: the key is rendered with `count`, so every cell — the primary language's too —
+   * becomes an ICU `plural` (`cardinal`) or `selectordinal` (`ordinal`) message on `count`.
+   */
+  plural?: PluralType;
+  /**
+   * Select: the current value of each variable the key is rendered with (`{ gender: "female" }`).
+   * Every cell becomes an ICU `select` message naming every value seen so far plus `other`;
+   * a new value extends the row.
+   */
+  select?: Record<string, string>;
 };
 
 export type TranslateKeyResult =
@@ -106,6 +131,11 @@ export async function translateKey(input: TranslateKeyInput): Promise<TranslateK
   if (limits) {
     console.log(limits);
     return { ok: false, status: 400, error: limits };
+  }
+  const requestedSpec = specFromRequest(input.plural, input.select);
+  const specProblem = specError(requestedSpec);
+  if (specProblem) {
+    return { ok: false, status: 400, error: specProblem };
   }
 
   console.log('primaryLanguage', primaryLanguage, supportedLanguages);
@@ -252,8 +282,16 @@ export async function translateKey(input: TranslateKeyInput): Promise<TranslateK
       });
     }
   }
+  // Plurals / select: the shape the row must have is the union of what it already has (a
+  // row keeps its forms even for a caller that does not send them: an older SDK, the MCP
+  // tool) and what this request asks for (a new select value extends every cell). When
+  // there is one, the primary language is a cell to fill like any other — "1 article" is
+  // the model's — and a cell in the wrong shape (plain text from before the option, a
+  // select missing the new value) counts as missing.
+  const spec = mergeSpecs(specFromMessage(translation[primaryColumn]), requestedSpec);
+  const languagesToFill = spec ? [...new Set([...supportedLanguages, primaryLanguage])] : supportedLanguages;
   const translationsToDo: V3Lang[] = [];
-  for (const lang of supportedLanguages) {
+  for (const lang of languagesToFill) {
     if (lang === originLanguage) continue; // the origin cell already holds the UGC
     const column = langColumn(lang);
     if (forceTemporary?.[lang]) {
@@ -274,7 +312,7 @@ export async function translateKey(input: TranslateKeyInput): Promise<TranslateK
           last_translation_updated_at: `${Date.now()}`,
         },
       });
-    } else if (!translation?.[column]) {
+    } else if (spec ? !messageSatisfies(translation?.[column], spec) : !translation?.[column]) {
       translationsToDo.push(lang);
     }
   }
@@ -286,6 +324,7 @@ export async function translateKey(input: TranslateKeyInput): Promise<TranslateK
       sourceLanguage: primaryLanguage,
       targetLanguages: translationsToDo,
       context,
+      format: spec,
     });
     console.log('translations', JSON.stringify(translations, null, 2));
     translation = await prisma.translations.update({
@@ -294,11 +333,16 @@ export async function translateKey(input: TranslateKeyInput): Promise<TranslateK
       },
       // The model answers with language codes; drop anything with no column rather
       // than spreading an unknown key into Prisma.
-      data: Object.fromEntries(
-        Object.entries(translations)
-          .map(([lang, value]) => [langColumnOrUndefined(lang), value])
-          .filter(([column]) => Boolean(column)) as Array<[LangColumn, string]>,
-      ),
+      data: {
+        ...Object.fromEntries(
+          Object.entries(translations)
+            .map(([lang, value]) => [langColumnOrUndefined(lang), value])
+            .filter(([column]) => Boolean(column)) as Array<[LangColumn, string]>,
+        ),
+        // A cell the AI just wrote is a cell no human has read: the review mark goes
+        // with the old text.
+        reviewed_languages: withReviewed(translation?.reviewed_languages, translationsToDo, false),
+      },
     });
     // calculate number of tokens from this translation
     let tokens = 0;

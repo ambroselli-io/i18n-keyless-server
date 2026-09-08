@@ -451,16 +451,24 @@ export function buildServer(grant: Grant, deps: { fetch?: typeof fetch } = {}) {
       {
         title: 'Translate',
         description:
-          'Translate one source string into the project languages (AI, billed as usual) and store the row. Idempotent: an existing row is returned, only missing languages are generated. Use `originLanguage` when the string is user generated content written in a non-primary language. `sourceText` is capped at 2000 characters, `context` and `namespace` at 200. Long-form content (a blog post, an article) is supported but is never one call: split the document on its markdown blocks (a heading, a paragraph, a whole list, a quote), aim for 1000 characters a block, keep the markdown inside each block so the formatting survives, call this tool once per block, and pass every block the SAME `context` — one very short summary of the whole document — plus one `namespace` per document (`blog:<slug>`). Never change that summary afterwards: `context` is part of the row identity, so a new one re-translates and re-bills every block. Never send a code fence, a URL or a front-matter key.',
+          'Translate one source string into the project languages (AI, billed as usual) and store the row. Idempotent: an existing row is returned, only missing languages are generated. Use `originLanguage` when the string is user generated content written in a non-primary language. Use `plural` when the string carries a number written as `{count}` ("{count} articles"): every language, the primary one included, gets an ICU plural message with the categories it needs (Russian four, Arabic six), which the SDKs render with `count`. Use `select` for a closed set of values that changes the wording (`{ "gender": "female" }`, one call per value to see): every language gets an ICU select message. `sourceText` is capped at 2000 characters, `context` and `namespace` at 200. Long-form content (a blog post, an article) is supported but is never one call: split the document on its markdown blocks (a heading, a paragraph, a whole list, a quote), aim for 1000 characters a block, keep the markdown inside each block so the formatting survives, call this tool once per block, and pass every block the SAME `context` — one very short summary of the whole document — plus one `namespace` per document (`blog:<slug>`). Never change that summary afterwards: `context` is part of the row identity, so a new one re-translates and re-bills every block. Never send a code fence, a URL or a front-matter key.',
         inputSchema: {
           sourceText: z.string().min(1),
           context: z.string().optional(),
           namespace: z.string().optional(),
           languages: z.array(v3Lang).optional().describe('Defaults to the project supported languages'),
           originLanguage: v3Lang.optional(),
+          plural: z
+            .enum(['cardinal', 'ordinal'])
+            .optional()
+            .describe('The text has a `{count}` placeholder: `cardinal` (3 articles) or `ordinal` (3rd)'),
+          select: z
+            .record(z.string(), z.string())
+            .optional()
+            .describe('One current value per select variable, e.g. { "gender": "female" }'),
         },
       },
-      async ({ sourceText, context, namespace, languages, originLanguage }) => {
+      async ({ sourceText, context, namespace, languages, originLanguage, plural, select }) => {
         const project = await loadProject(grant.apiKey);
         if (!project) return fail('Project not found');
         const primary = toV3OrUndefined(project.primary_language);
@@ -482,6 +490,8 @@ export function buildServer(grant: Grant, deps: { fetch?: typeof fetch } = {}) {
           languages: supported,
           primaryLanguage: primary,
           originLanguage,
+          plural,
+          select,
         });
         if (!result.ok) return fail(result.error);
         return json({
@@ -735,37 +745,91 @@ router.post(
  * description, and input schema hint.
  */
 const PUBLIC_TOOLS = [
-  { name: 'get_started', scope: 'i18n:read', description: 'The install and init instructions for this project, with its public API key, primary language and supported languages already filled in.' },
-  { name: 'search_docs', scope: 'i18n:read', description: 'Full-text search over the i18n-keyless documentation (llms.txt).' },
-  { name: 'list_languages', scope: 'i18n:read', description: 'The 48 supported language codes with their names and App Store locales.' },
-  { name: 'get_project', scope: 'i18n:read', description: 'The project this token is bound to: public key, app name, languages, usage and subscription status.' },
+  {
+    name: 'get_started',
+    scope: 'i18n:read',
+    description:
+      'The install and init instructions for this project, with its public API key, primary language and supported languages already filled in.',
+  },
+  {
+    name: 'search_docs',
+    scope: 'i18n:read',
+    description: 'Full-text search over the i18n-keyless documentation (llms.txt).',
+  },
+  {
+    name: 'list_languages',
+    scope: 'i18n:read',
+    description: 'The 48 supported language codes with their names and App Store locales.',
+  },
+  {
+    name: 'get_project',
+    scope: 'i18n:read',
+    description:
+      'The project this token is bound to: public key, app name, languages, usage and subscription status.',
+  },
   { name: 'list_projects', scope: 'i18n:read', description: 'Every project of the signed-in user.' },
-  { name: 'list_translations', scope: 'i18n:read', description: 'The translation rows of the project, at most 100 per call; pass the returned cursor to continue.' },
-  { name: 'get_translation', scope: 'i18n:read', description: 'One row, addressed by its source text (plus context and namespace).' },
-  { name: 'translate', scope: 'i18n:write', description: 'Translate one source string into the project languages (AI, billed as usual) and store the row.' },
+  {
+    name: 'list_translations',
+    scope: 'i18n:read',
+    description:
+      'The translation rows of the project, at most 100 per call; pass the returned cursor to continue.',
+  },
+  {
+    name: 'get_translation',
+    scope: 'i18n:read',
+    description: 'One row, addressed by its source text (plus context and namespace).',
+  },
+  {
+    name: 'translate',
+    scope: 'i18n:write',
+    description:
+      'Translate one source string into the project languages (AI, billed as usual) and store the row.',
+  },
   { name: 'override_translation', scope: 'i18n:write', description: 'Set one language of one row by hand.' },
-  { name: 'migrate_translation', scope: 'i18n:write', description: 'Import one string the project already had translated elsewhere (no AI call, nothing billed).' },
-  { name: 'delete_translation', scope: 'i18n:write', description: 'DESTRUCTIVE: deletes one row for every language. Requires confirm: true.' },
-  { name: 'set_project_languages', scope: 'i18n:write', description: 'Set the supported languages, and the primary language while the project has no translation yet.' },
-  { name: 'create_project', scope: 'i18n:account', description: 'Create another project on this instance (admin only).' },
-  { name: 'invite_member', scope: 'i18n:account', description: 'Add a person to this project. Requires confirm: true.' },
-  { name: 'remove_member', scope: 'i18n:account', description: 'Remove a person from this project. Requires confirm: true.' },
+  {
+    name: 'migrate_translation',
+    scope: 'i18n:write',
+    description:
+      'Import one string the project already had translated elsewhere (no AI call, nothing billed).',
+  },
+  {
+    name: 'delete_translation',
+    scope: 'i18n:write',
+    description: 'DESTRUCTIVE: deletes one row for every language. Requires confirm: true.',
+  },
+  {
+    name: 'set_project_languages',
+    scope: 'i18n:write',
+    description:
+      'Set the supported languages, and the primary language while the project has no translation yet.',
+  },
+  {
+    name: 'create_project',
+    scope: 'i18n:account',
+    description: 'Create another project on this instance (admin only).',
+  },
+  {
+    name: 'invite_member',
+    scope: 'i18n:account',
+    description: 'Add a person to this project. Requires confirm: true.',
+  },
+  {
+    name: 'remove_member',
+    scope: 'i18n:account',
+    description: 'Remove a person from this project. Requires confirm: true.',
+  },
 ] as const;
 
-router.get(
-  '/tools',
-  mcpLimiter,
-  (_req: express.Request, res: express.Response) => {
-    res.set('Cache-Control', 'public, max-age=3600');
-    res.json({
-      name: 'i18n-keyless',
-      version: '1.0.0',
-      description: 'Keyless i18n — the source string is the key, translations are made by AI at runtime.',
-      auth: { type: 'oauth2', authorization_server: '/.well-known/oauth-authorization-server' },
-      tools: PUBLIC_TOOLS,
-    });
-  },
-);
+router.get('/tools', mcpLimiter, (_req: express.Request, res: express.Response) => {
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.json({
+    name: 'i18n-keyless',
+    version: '1.0.0',
+    description: 'Keyless i18n — the source string is the key, translations are made by AI at runtime.',
+    auth: { type: 'oauth2', authorization_server: '/.well-known/oauth-authorization-server' },
+    tools: PUBLIC_TOOLS,
+  });
+});
 
 // GET /mcp redirects to the public tool listing so agents can discover tools before auth.
 router.get('/', (_req, res) => {

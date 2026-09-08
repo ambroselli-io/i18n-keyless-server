@@ -36,6 +36,7 @@ import {
   projectLanguages,
   removeUserFromProject,
   setProjectLanguages,
+  setTranslationsReviewed,
 } from '~/service/project-admin';
 import { createProject, setProjectActive } from '~/service/project-creation';
 import { z } from 'zod';
@@ -473,6 +474,54 @@ router.put(
 
     await overrideTranslation({ apiKey: apiKeyInfos.key, id: Number(id), language, value });
     res.status(200).send({ ok: true, data: {}, error: '', message: '' });
+  }),
+);
+
+const putReviewZodSchema = z.object({
+  languages: z
+    .array(z.enum(WIRE_LANGS as [WireLang, ...WireLang[]]))
+    .min(1)
+    .max(WIRE_LANGS.length),
+  reviewed: z.boolean(),
+});
+/**
+ * Human review: mark the cells of one row as checked by a person, or take the mark back.
+ * One call covers one language (the checkbox in a cell) or all of them (the "approve row"
+ * button of the review mode). Answers the row so the dashboard can show the new state
+ * without a refetch. Nothing a client renders changes, so no cache stamp.
+ */
+router.put(
+  '/translations/:id/review',
+  withBearerToken,
+  passport.authenticate('user', { session: false, failWithError: true }),
+  catchErrors(async (req: RequestWithUserAndApiKey, res: express.Response, next: express.NextFunction) => {
+    const { apiKeyInfos } = req;
+    if (!(await memberOf(apiKeyInfos.key, req.user?.email!))) {
+      res.status(400).send({ ok: false, error: 'Project not found', data: {}, message: '' });
+      return;
+    }
+    const parsed = putReviewZodSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).send({ ok: false, error: 'Invalid request body', data: {}, message: '' });
+      return;
+    }
+    const { id } = req.params as { id: string };
+    const row = await setTranslationsReviewed({
+      apiKey: apiKeyInfos.key,
+      id: Number(id),
+      languages: parsed.data.languages,
+      reviewed: parsed.data.reviewed,
+    });
+    if (!row) {
+      res.status(404).send({ ok: false, error: 'Translation not found', data: {}, message: '' });
+      return;
+    }
+    res.status(200).send({
+      ok: true,
+      data: { translation: toWireRow(row, wireDialect(req)) },
+      error: '',
+      message: '',
+    });
   }),
 );
 

@@ -1,6 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Translations } from '@prisma/client';
-import { type Dialect, langColumn, toV3, toWire, wireLangs, type V3Lang, type WireLang } from '~/utils/langs';
+import {
+  type Dialect,
+  langColumn,
+  splitLangList,
+  toV3,
+  toWire,
+  wireLangs,
+  type V3Lang,
+  type WireLang,
+} from '~/utils/langs';
 
 /**
  * `source_hash` is what the unique index and every lookup are keyed on, because a btree
@@ -53,6 +62,11 @@ export type WireTranslationRow = Partial<
   source_text: string;
   /** Comma-separated language codes, in this client's dialect. */
   origin_language: string;
+  /**
+   * Comma-separated language codes, in this client's dialect, whose cell a human reviewed on
+   * the dashboard. Cleared per language whenever the AI rewrites the cell.
+   */
+  reviewed_languages: string;
   llm_tokens: number;
   group: string;
   created_at: Date;
@@ -99,6 +113,7 @@ export function toWireRow(row: Translations, dialect: Dialect): WireTranslationR
     source_lang: sourceLangOnTheWire,
     source_text: row.source_text,
     origin_language: toWireLangList(row.origin_language, dialect),
+    reviewed_languages: toWireLangList(row.reviewed_languages, dialect),
     llm_tokens: row.llm_tokens,
     group: row.group,
     created_at: row.created_at,
@@ -116,6 +131,26 @@ export function toWireRow(row: Translations, dialect: Dialect): WireTranslationR
  */
 export function toWireLangs(langs: readonly string[], dialect: Dialect): WireLang[] {
   return langs.map((lang) => toWire(lang as V3Lang, dialect));
+}
+
+/**
+ * The `reviewed_languages` list of a row after `languages` are marked reviewed (or not).
+ * Stored as a comma-separated v3 list, like `origin_language`, in the order the languages
+ * were checked. Shared by the review route (a human checks) and `translate-key` (the AI
+ * rewrites a cell, which takes the check back).
+ */
+export function withReviewed(
+  current: string | null | undefined,
+  languages: readonly V3Lang[],
+  reviewed: boolean,
+): string {
+  const list = splitLangList(current).filter((lang) => reviewed || !languages.includes(lang as V3Lang));
+  if (reviewed) {
+    for (const lang of languages) {
+      if (!list.includes(lang)) list.push(lang);
+    }
+  }
+  return list.join(',');
 }
 
 /** Re-spells a stored comma-separated code list for one client. `zh-Hans,es` -> `cn,es`. */

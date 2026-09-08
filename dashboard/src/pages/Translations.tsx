@@ -11,6 +11,7 @@ import {
 import API from '@app/services/api';
 import type { TranslationResponse, TranslationsResponse } from '@api/src/types/responses';
 import { useParams } from '@tanstack/react-router';
+import { describeBranch, parseIcuBranches, serializeIcuBranches } from '@app/utils/icu-message';
 import React from 'react';
 import { EllipsisVerticalIcon, SparklesIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import { Button } from '@app/components/ui/button';
@@ -22,6 +23,81 @@ import { languageNames } from '@app/utils/languages';
 import InvitationMessage, { type Invitation } from '@app/components/InvitationMessage';
 
 const columnHelper = createColumnHelper<TranslationsResponse['data']['translations'][number]>();
+
+type TranslationRow = TranslationsResponse['data']['translations'][number];
+// The language list on a row is keyed by the API's `WireLang`; the dashboard handles codes
+// as plain strings, so one typed accessor for the three places that index it by variable.
+type RowLang = keyof NonNullable<TranslationRow['languages']>;
+const cellOf = (row: TranslationRow, lang: string) => row.languages?.[lang as RowLang];
+type ReviewFilter = 'all' | 'unreviewed' | 'reviewed';
+type SortOrder = 'alpha' | 'newest' | 'oldest';
+
+/**
+ * Human review. The API keeps, per row, the languages a person checked
+ * (`reviewed_languages`, a comma-separated list in the dashboard's dialect) and clears a
+ * language from it whenever the AI rewrites that cell. A row is "reviewed" once every
+ * translated, non-source language is on the list; a row with nothing translated yet has
+ * nothing to review and counts for neither side.
+ */
+function reviewedLanguages(row: TranslationRow): Set<string> {
+  return new Set(
+    String(row.reviewed_languages || '')
+      .split(',')
+      .filter(Boolean),
+  );
+}
+
+function reviewableLanguages(row: TranslationRow, primaryLanguage: string, supportedLanguages: string[]) {
+  return supportedLanguages.filter((lang) => lang !== primaryLanguage && !!cellOf(row, lang));
+}
+
+function pendingLanguages(row: TranslationRow, primaryLanguage: string, supportedLanguages: string[]) {
+  const reviewed = reviewedLanguages(row);
+  return reviewableLanguages(row, primaryLanguage, supportedLanguages).filter((lang) => !reviewed.has(lang));
+}
+
+/** `created_at` is a Date in the shared type and an ISO string on the wire; a fixture may omit it. */
+function createdAt(row: TranslationRow) {
+  const time = new Date(row.created_at as unknown as string).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+type ReviewHandlers = {
+  /** PUT the mark for one or many languages of a row. */
+  onReview: (rowId: number, languages: string[], reviewed: boolean) => Promise<void>;
+  /** A value a person typed is a value a person reviewed — the API marks it, mirror that. */
+  onOverridden: (rowId: number, language: string) => void;
+};
+
+const ReviewCheckbox = ({
+  row,
+  language,
+  languageName,
+  onReview,
+}: {
+  row: TranslationRow;
+  language: string;
+  languageName: string;
+  onReview: ReviewHandlers['onReview'];
+}) => {
+  const reviewed = reviewedLanguages(row).has(language);
+  return (
+    <label
+      className={`mt-1 flex w-fit cursor-pointer items-center gap-1.5 px-2 text-xs ${
+        reviewed ? 'text-green-700' : 'text-gray-400 hover:text-gray-600'
+      }`}
+    >
+      <input
+        type="checkbox"
+        className="accent-green-600"
+        checked={reviewed}
+        onChange={(e) => onReview(row.id, [language], e.target.checked)}
+        aria-label={`${languageName} reviewed`}
+      />
+      {reviewed ? 'Reviewed' : 'Mark as reviewed'}
+    </label>
+  );
+};
 
 const TrailingSpaces = ({ text }: { text: string }) => {
   if (!text) return text;
@@ -100,6 +176,28 @@ const TruncatedText = ({ text, maxLines = 2 }: { text: string; maxLines?: number
   );
 };
 
+/**
+ * A plural / select cell, one line per form: `one`, `few`, `other`, a select value. The
+ * raw `{count, plural, ...}` message the model wrote never shows; `parseIcuBranches`
+ * returns null for anything else and the caller renders the plain text.
+ */
+const IcuForms = ({ forms }: { forms: NonNullable<ReturnType<typeof parseIcuBranches>> }) => (
+  <dl className="flex flex-col gap-0.5" data-testid="icu-forms">
+    {forms.branches.map(({ key, body }) => (
+      <div key={key} className="flex gap-2">
+        <dt className="shrink-0 text-xs text-gray-500 uppercase" title={describeBranch(forms.kind, key)}>
+          {key}
+        </dt>
+        <dd className="break-words whitespace-pre-wrap">
+          {forms.prefix}
+          {body}
+          {forms.suffix}
+        </dd>
+      </div>
+    ))}
+  </dl>
+);
+
 const EditableCell = React.memo(
   React.forwardRef<
     HTMLInputElement,
@@ -108,8 +206,9 @@ const EditableCell = React.memo(
       language: string;
       rowId: number;
       apiKey: string;
+      onSaved?: (language: string) => void;
     }
-  >(({ value: initialValue, language, rowId, apiKey }, ref) => {
+  >(({ value: initialValue, language, rowId, apiKey, onSaved }, ref) => {
     const [isEditing, setIsEditing] = useState(false);
     const [value, setValue] = useState(initialValue);
     const [error, setError] = useState<string | null>(null);
@@ -127,13 +226,18 @@ const EditableCell = React.memo(
       setValue(initialValue);
     }
 
+    // A plural / select cell (one ICU block written by the model) is shown and edited one
+    // form per line, never as the raw `{count, plural, ...}` string. Anything the small
+    // parser does not understand stays a plain text cell.
+    const forms = parseIcuBranches(value);
+
     if (!isEditing) {
       return (
         <div
           onClick={() => setIsEditing(true)}
           className="flex min-h-10 cursor-pointer flex-col rounded border border-transparent px-2 py-1 hover:border-gray-200"
         >
-          <TruncatedText text={value || '-'} />
+          {forms ? <IcuForms forms={forms} /> : <TruncatedText text={value || '-'} />}
           {error && <div className="text-sm text-red-500">{error}</div>}
         </div>
       );
@@ -145,32 +249,62 @@ const EditableCell = React.memo(
         onSubmit={async (e) => {
           e.preventDefault();
           const form = e.target as HTMLFormElement;
-          const input = form.elements.namedItem('translation') as HTMLInputElement;
+          // One input per form of a plural / select cell, joined back into the message; the
+          // plain cell is the single `translation` input.
+          const nextValue = forms
+            ? serializeIcuBranches({
+                ...forms,
+                branches: forms.branches.map(({ key }) => ({
+                  key,
+                  body: (form.elements.namedItem(`branch:${key}`) as HTMLInputElement).value,
+                })),
+              })
+            : (form.elements.namedItem('translation') as HTMLInputElement).value;
           // No try/catch: `API.put` resolves even on a transport failure — `execute` catches
           // and returns `{ ok: false, error }` — and nothing below reads through
           // `response.data`, so there is nothing here that can throw.
           const response = await API.put({
             path: `/project/translations/${rowId}`,
             headers: { Authorization: `Bearer ${apiKey}` },
-            body: { language, value: input.value },
+            body: { language, value: nextValue },
           });
           if (response.ok) {
-            setValue(input.value);
+            setValue(nextValue);
             setError(null);
             setIsEditing(false);
+            onSaved?.(language);
           } else {
             setError(response.error || 'Failed to update translation');
           }
         }}
       >
-        <input
-          ref={ref}
-          name="translation"
-          type="text"
-          defaultValue={value}
-          className="w-full rounded border px-2 py-1"
-          autoFocus
-        />
+        {forms ? (
+          forms.branches.map(({ key, body }, index) => (
+            <label key={key} className="flex items-center gap-2 text-sm">
+              <span className="w-16 shrink-0 text-xs text-gray-500 uppercase" title={describeBranch(forms.kind, key)}>
+                {key}
+              </span>
+              <input
+                ref={index === 0 ? ref : undefined}
+                name={`branch:${key}`}
+                aria-label={`${describeBranch(forms.kind, key)} form`}
+                type="text"
+                defaultValue={body}
+                className="w-full rounded border px-2 py-1"
+                autoFocus={index === 0}
+              />
+            </label>
+          ))
+        ) : (
+          <input
+            ref={ref}
+            name="translation"
+            type="text"
+            defaultValue={value}
+            className="w-full rounded border px-2 py-1"
+            autoFocus
+          />
+        )}
         <div className="flex gap-2">
           <button
             type="button"
@@ -263,6 +397,7 @@ const columns = (
   supportedLanguages: TranslationsResponse['data']['supportedLanguages'],
   key: string,
   setTranslations: React.Dispatch<React.SetStateAction<TranslationsResponse['data']['translations']>>,
+  review: ReviewHandlers,
 ) => {
   // Create a map of language codes to their full names
   const languageMap = Object.fromEntries(languageNames);
@@ -337,6 +472,8 @@ const columns = (
       },
       cell: (info) => {
         const value = String(info.getValue() || '');
+        // A plural / select row: the primary cell holds the forms the model wrote
+        const forms = parseIcuBranches(value);
         // Assuming 'context' is a field on your translation object
         const contextValue = info.row.original.context as string | undefined;
         const hasAnyTranslation = supportedLanguages.find(
@@ -347,7 +484,7 @@ const columns = (
           <div className="flex min-h-10 flex-col border border-transparent px-2 py-1">
             <div className="flex items-center gap-2">
               <div className="grow">
-                <TruncatedText text={value || '-'} />
+                {forms ? <IcuForms forms={forms} /> : <TruncatedText text={value || '-'} />}
                 {contextValue && (
                   <div className="mt-1 ml-2 text-xs text-gray-500 italic">
                     <TruncatedText text={contextValue} maxLines={1} />
@@ -416,14 +553,28 @@ const columns = (
             />
           );
         },
-        cell: (info) => (
-          <EditableCell
-            value={String(info.getValue() || '')}
-            language={code}
-            rowId={info.row.original.id}
-            apiKey={key}
-          />
-        ),
+        cell: (info) => {
+          const value = String(info.getValue() || '');
+          return (
+            <div className="flex flex-col">
+              <EditableCell
+                value={value}
+                language={code}
+                rowId={info.row.original.id}
+                apiKey={key}
+                onSaved={(language) => review.onOverridden(info.row.original.id, language)}
+              />
+              {value && (
+                <ReviewCheckbox
+                  row={info.row.original}
+                  language={code}
+                  languageName={languageMap[code] || code}
+                  onReview={review.onReview}
+                />
+              )}
+            </div>
+          );
+        },
         size: 450,
       }),
     ),
@@ -873,6 +1024,149 @@ const TeamManagementModal: React.FC<TeamManagementModalProps> = ({
   );
 };
 
+/**
+ * The one-by-one review: one row at a time, so a reviewer reads a sentence and its
+ * translations without the whole table around it. The queue is every row of the current
+ * namespace, in the current order, with at least one language left to check; a row leaves
+ * the queue the moment its last language is checked, so "Approve all" moves on by itself.
+ */
+const ReviewPanel = ({
+  row,
+  index,
+  total,
+  primaryLanguage,
+  supportedLanguages,
+  apiKey,
+  review,
+  onPrevious,
+  onSkip,
+  onExit,
+}: {
+  row: TranslationRow | undefined;
+  index: number;
+  total: number;
+  primaryLanguage: string;
+  supportedLanguages: string[];
+  apiKey: string;
+  review: ReviewHandlers;
+  onPrevious: () => void;
+  onSkip: () => void;
+  onExit: () => void;
+}) => {
+  const languageMap = Object.fromEntries(languageNames);
+  if (!row) {
+    return (
+      <div className="mx-8 mb-6 max-w-3xl rounded-md border bg-white p-6 shadow-xs">
+        <h2 className="text-xl font-semibold text-gray-700">Nothing left to review</h2>
+        <p className="mt-2 text-sm text-gray-600">Every translated language of every row has been checked.</p>
+        <button
+          type="button"
+          onClick={onExit}
+          className="mt-4 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        >
+          Back to the table
+        </button>
+      </div>
+    );
+  }
+  const reviewable = reviewableLanguages(row, primaryLanguage, supportedLanguages);
+  const pending = pendingLanguages(row, primaryLanguage, supportedLanguages);
+  const source = String(cellOf(row, primaryLanguage) || row.source_text || '');
+  return (
+    <div className="mx-8 mb-6 max-w-3xl rounded-md border bg-white p-6 shadow-xs" data-testid="review-panel">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold text-gray-700">
+          Review {index + 1} of {total}
+        </h2>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onPrevious}
+            disabled={index === 0}
+            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            onClick={onSkip}
+            disabled={index >= total - 1}
+            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Skip
+          </button>
+          <button
+            type="button"
+            onClick={onExit}
+            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Back to the table
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <div className="flex items-center gap-2 text-xs text-gray-500 uppercase">
+          {languageMap[primaryLanguage] || primaryLanguage}
+          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 normal-case">
+            {String(row.namespace || 'default')}
+          </span>
+        </div>
+        {parseIcuBranches(source) ? (
+          <div className="mt-1 text-lg text-gray-900">
+            <IcuForms forms={parseIcuBranches(source)!} />
+          </div>
+        ) : (
+          <p className="mt-1 text-lg break-words whitespace-pre-wrap text-gray-900">{source}</p>
+        )}
+        {row.context && <p className="mt-1 text-sm text-gray-500 italic">{String(row.context)}</p>}
+      </div>
+
+      <ul className="mt-5 divide-y divide-gray-200 border-t border-b border-gray-200">
+        {reviewable.map((code) => (
+          <li
+            key={`${row.id}-${code}`}
+            className="flex flex-col gap-2 py-3 md:flex-row md:items-start md:gap-4"
+          >
+            <div className="w-40 shrink-0 pt-1 text-sm font-medium text-gray-700">
+              {languageMap[code] || code}
+            </div>
+            <div className="grow">
+              <EditableCell
+                value={String(cellOf(row, code) || '')}
+                language={code}
+                rowId={row.id}
+                apiKey={apiKey}
+                onSaved={(language) => review.onOverridden(row.id, language)}
+              />
+              <ReviewCheckbox
+                row={row}
+                language={code}
+                languageName={languageMap[code] || code}
+                onReview={review.onReview}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-5 flex items-center justify-between gap-3">
+        <span className="text-sm text-gray-600">
+          {pending.length} of {reviewable.length} languages left to check
+        </span>
+        <Button
+          type="button"
+          onClick={() => review.onReview(row.id, pending, true)}
+          disabled={pending.length === 0}
+          className="special-shadow bg-neo-green hover:bg-neo-green/90 focus:ring-neo-green -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:opacity-50"
+        >
+          Approve all languages
+        </Button>
+      </div>
+    </div>
+  );
+};
+
 export default function Translations() {
   const [translations, setTranslations] = useState<TranslationsResponse['data']['translations']>([]);
   const [primaryLanguage, setPrimaryLanguage] =
@@ -886,6 +1180,13 @@ export default function Translations() {
   const [error, setError] = useState<string | null>(null);
   const [showMissingOnly, setShowMissingOnly] = useState(false);
   const [namespaceFilter, setNamespaceFilter] = useState<string>('');
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('alpha');
+  const [reviewMode, setReviewMode] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState(0);
+  // A refused review mark is a line under the toolbar, not the full-screen error: the table
+  // is still right, only the tick did not stick.
+  const [reviewError, setReviewError] = useState<string | null>(null);
   // `strict: false`: this page is mounted by routes/_layout.translations.$key.tsx, but
   // it must also render under the bare router the test harness builds.
   const { key = '' } = useParams({ strict: false });
@@ -907,25 +1208,100 @@ export default function Translations() {
     return Array.from(set).sort();
   }, [translations]);
 
-  const filteredTranslations = React.useMemo(() => {
+  // The namespace and the order, shared by the table and the review queue.
+  const orderedTranslations = React.useMemo(() => {
     let rows = translations;
     if (namespaceFilter) {
       rows = rows.filter((translation) => String(translation.namespace || 'default') === namespaceFilter);
     }
+    if (sortOrder === 'newest') rows = [...rows].sort((a, b) => createdAt(b) - createdAt(a));
+    if (sortOrder === 'oldest') rows = [...rows].sort((a, b) => createdAt(a) - createdAt(b));
+    return rows;
+  }, [translations, namespaceFilter, sortOrder]);
+
+  const filteredTranslations = React.useMemo(() => {
+    let rows = orderedTranslations;
     if (showMissingOnly) {
       rows = rows.filter((translation) =>
         supportedLanguages.some((lang) => !translation[lang as keyof typeof translation]),
       );
     }
+    if (reviewFilter === 'unreviewed') {
+      rows = rows.filter((row) => pendingLanguages(row, primaryLanguage, supportedLanguages).length > 0);
+    }
+    if (reviewFilter === 'reviewed') {
+      rows = rows.filter(
+        (row) =>
+          reviewableLanguages(row, primaryLanguage, supportedLanguages).length > 0 &&
+          pendingLanguages(row, primaryLanguage, supportedLanguages).length === 0,
+      );
+    }
     return rows;
-  }, [translations, supportedLanguages, showMissingOnly, namespaceFilter]);
+  }, [orderedTranslations, primaryLanguage, supportedLanguages, showMissingOnly, reviewFilter]);
+
+  const reviewQueue = React.useMemo(
+    () =>
+      orderedTranslations.filter(
+        (row) => pendingLanguages(row, primaryLanguage, supportedLanguages).length > 0,
+      ),
+    [orderedTranslations, primaryLanguage, supportedLanguages],
+  );
+  const safeReviewIndex = Math.max(0, Math.min(reviewIndex, reviewQueue.length - 1));
+
+  const reviewStats = React.useMemo(() => {
+    let reviewable = 0;
+    let done = 0;
+    for (const row of translations) {
+      if (reviewableLanguages(row, primaryLanguage, supportedLanguages).length === 0) continue;
+      reviewable += 1;
+      if (pendingLanguages(row, primaryLanguage, supportedLanguages).length === 0) done += 1;
+    }
+    return { reviewable, done };
+  }, [translations, primaryLanguage, supportedLanguages]);
+
+  const onReview = useCallback<ReviewHandlers['onReview']>(
+    async (rowId, languages, reviewed) => {
+      if (languages.length === 0) return;
+      const response = await API.put({
+        path: `/project/translations/${rowId}/review`,
+        headers: { Authorization: `Bearer ${key}` },
+        body: { languages, reviewed },
+      });
+      if (response.ok && response.data?.translation) {
+        const list = String(response.data.translation.reviewed_languages || '');
+        setTranslations((prev) => prev.map((t) => (t.id === rowId ? { ...t, reviewed_languages: list } : t)));
+        setReviewError(null);
+      } else {
+        setReviewError(response.error || 'Failed to save the review');
+      }
+    },
+    [key],
+  );
+
+  const onOverridden = useCallback<ReviewHandlers['onOverridden']>((rowId, language) => {
+    setTranslations((prev) =>
+      prev.map((t) => {
+        if (t.id !== rowId) return t;
+        const list = String(t.reviewed_languages || '')
+          .split(',')
+          .filter(Boolean);
+        if (!list.includes(language)) list.push(language);
+        return { ...t, reviewed_languages: list.join(',') };
+      }),
+    );
+  }, []);
+
+  const reviewHandlers = React.useMemo<ReviewHandlers>(
+    () => ({ onReview, onOverridden }),
+    [onReview, onOverridden],
+  );
 
   // Memoised on the language list alone. TanStack requires a stable `columns` reference:
   // a fresh array every render remounts each header, which is what made the column search
   // box lose every character after the first. Search state reaches the headers via `meta`.
   const tableColumns = React.useMemo(
-    () => columns(primaryLanguage, supportedLanguages, key, setTranslations),
-    [primaryLanguage, supportedLanguages, key],
+    () => columns(primaryLanguage, supportedLanguages, key, setTranslations, reviewHandlers),
+    [primaryLanguage, supportedLanguages, key, reviewHandlers],
   );
 
   const table = useReactTable({
@@ -1127,6 +1503,36 @@ export default function Translations() {
                 ))}
               </select>
             )}
+            <select
+              value={reviewFilter}
+              onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
+              className="special-shadow focus:ring-neo-green -rotate-1 transform rounded-md border border-gray-300 bg-white px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+              aria-label="Filter by review"
+            >
+              <option value="all">Reviewed or not</option>
+              <option value="unreviewed">To review</option>
+              <option value="reviewed">Reviewed</option>
+            </select>
+            <select
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+              className="special-shadow focus:ring-neo-blue rotate-1 transform rounded-md border border-gray-300 bg-white px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+              aria-label="Sort"
+            >
+              <option value="alpha">A to Z</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+            <Button
+              onClick={() => {
+                setReviewIndex(0);
+                setReviewMode(!reviewMode);
+              }}
+              type="button"
+              className="special-shadow bg-neo-green hover:bg-neo-green/90 focus:ring-neo-green -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+            >
+              {reviewMode ? 'Back to the table' : 'Review one by one'}
+            </Button>
             <Button
               onClick={() => setShowTeamManagementModal(true)}
               type="button"
@@ -1169,6 +1575,10 @@ export default function Translations() {
           <p className="mx-8 px-4 text-sm text-gray-600">
             {translations.length} translations
             <br />
+            <span data-testid="review-progress">
+              {reviewStats.done} of {reviewStats.reviewable} rows reviewed
+            </span>
+            <br />
             API key:{' '}
             <button
               type="button"
@@ -1182,6 +1592,8 @@ export default function Translations() {
             </button>
           </p>
         </div>
+
+        <ProjectError error={reviewError} className="mb-4 px-8 text-sm text-red-600" />
 
         {showMcpCard && (
           <div className="mb-6 px-8">
@@ -1222,62 +1634,79 @@ export default function Translations() {
           />
         )}
 
-        {!isLoading && translations.length > 0 && (
+        {!isLoading && !reviewMode && translations.length > 0 && (
           <div className="mb-4 px-8">
             <AlphabetNav onLetterClick={handleLetterClick} />
           </div>
         )}
       </div>
-      <div className="flex-1 overflow-y-auto pb-8">
-        <div className="flex-1 overflow-x-auto px-8">
-          <table className="w-max table-fixed border border-gray-200 bg-white">
-            <thead>
-              {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id}>
-                  <th className="w-12 border-b border-gray-200 bg-gray-50 px-2 py-2"></th>
-                  {headerGroup.headers.map((header) => (
-                    <th
-                      key={header.id}
-                      className="w-96 border-b border-gray-200 bg-gray-50 px-4 py-2 text-left align-top"
-                    >
-                      {flexRender(header.column.columnDef.header, header.getContext())}
-                    </th>
-                  ))}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} row={row} onDelete={handleDeleteTranslation} />
-              ))}
-            </tbody>
-          </table>
+      {reviewMode ? (
+        <div className="flex-1 overflow-y-auto pb-8">
+          <ReviewPanel
+            row={reviewQueue[safeReviewIndex]}
+            index={safeReviewIndex}
+            total={reviewQueue.length}
+            primaryLanguage={primaryLanguage}
+            supportedLanguages={supportedLanguages}
+            apiKey={key}
+            review={reviewHandlers}
+            onPrevious={() => setReviewIndex(Math.max(0, safeReviewIndex - 1))}
+            onSkip={() => setReviewIndex(Math.min(reviewQueue.length - 1, safeReviewIndex + 1))}
+            onExit={() => setReviewMode(false)}
+          />
         </div>
-
-        {!!table.getPageCount() && table.getPageCount() > 1 && (
-          <div className="mt-4 flex flex-col items-center justify-between gap-4 px-8 md:flex-row">
-            <div className="flex items-center gap-2">
-              <button
-                className="special-shadow bg-neo-blue hover:bg-neo-blue/90 focus:ring-neo-blue rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-                onClick={() => table.previousPage()}
-                disabled={!table.getCanPreviousPage()}
-              >
-                Previous
-              </button>
-              <button
-                className="special-shadow bg-neo-blue hover:bg-neo-blue/90 focus:ring-neo-blue -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-                onClick={() => table.nextPage()}
-                disabled={!table.getCanNextPage()}
-              >
-                Next
-              </button>
-            </div>
-            <span className="text-sm text-gray-600">
-              Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()}
-            </span>
+      ) : (
+        <div className="flex-1 overflow-y-auto pb-8">
+          <div className="flex-1 overflow-x-auto px-8">
+            <table className="w-max table-fixed border border-gray-200 bg-white">
+              <thead>
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <tr key={headerGroup.id}>
+                    <th className="w-12 border-b border-gray-200 bg-gray-50 px-2 py-2"></th>
+                    {headerGroup.headers.map((header) => (
+                      <th
+                        key={header.id}
+                        className="w-96 border-b border-gray-200 bg-gray-50 px-4 py-2 text-left align-top"
+                      >
+                        {flexRender(header.column.columnDef.header, header.getContext())}
+                      </th>
+                    ))}
+                  </tr>
+                ))}
+              </thead>
+              <tbody>
+                {table.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} row={row} onDelete={handleDeleteTranslation} />
+                ))}
+              </tbody>
+            </table>
           </div>
-        )}
-      </div>
+
+          {!!table.getPageCount() && table.getPageCount() > 1 && (
+            <div className="mt-4 flex flex-col items-center justify-between gap-4 px-8 md:flex-row">
+              <div className="flex items-center gap-2">
+                <button
+                  className="special-shadow bg-neo-blue hover:bg-neo-blue/90 focus:ring-neo-blue rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+                  onClick={() => table.previousPage()}
+                  disabled={!table.getCanPreviousPage()}
+                >
+                  Previous
+                </button>
+                <button
+                  className="special-shadow bg-neo-blue hover:bg-neo-blue/90 focus:ring-neo-blue -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+                  onClick={() => table.nextPage()}
+                  disabled={!table.getCanNextPage()}
+                >
+                  Next
+                </button>
+              </div>
+              <span className="text-sm text-gray-600">
+                Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

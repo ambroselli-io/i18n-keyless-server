@@ -351,3 +351,115 @@ describe('translateWithAI', () => {
     expect(generateObject).toHaveBeenCalledTimes(3); // 1 attempt + 2 retries
   });
 });
+
+describe('translateWithAI — plurals and select (format)', () => {
+  const RU =
+    '{count, plural, one {{count} товар} few {{count} товара} many {{count} товаров} other {{count} товара}}';
+  const FR = '{count, plural, one {{count} article} many {{count} articles} other {{count} articles}}';
+
+  it('keeps the source language as a target and spells the CLDR categories per language in the prompt', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ fr: FR, ru: RU }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: '{count} articles',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr', 'ru'],
+      format: { plural: 'cardinal' },
+    });
+
+    expect(out).toEqual({ fr: FR, ru: RU });
+    const prompt: string = generateObject.mock.calls[0][0].prompt;
+    expect(prompt).toContain('Template: "{count} articles"');
+    expect(prompt).toContain('fr: many, one, other');
+    expect(prompt).toContain('ru: few, many, one, other');
+    expect(prompt).toContain('{count, plural, ...}');
+    expect(prompt).toContain('never `#`');
+    expect(prompt).toContain('as values: fr, ru.');
+  });
+
+  it('describes a select and its values, and nests a plural inside it', async () => {
+    const key = await createApiKey();
+    const msg =
+      '{gender, select, male {{count, plural, one {a} many {b} other {c}}} female {{count, plural, one {a} many {b} other {c}}} other {{count, plural, one {a} many {b} other {c}}}}';
+    generateObject.mockResolvedValue(aiResult({ fr: msg }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Il a {count} messages',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr'],
+      format: { plural: 'cardinal', select: { gender: ['male', 'female'] } },
+    });
+
+    expect(out).toEqual({ fr: msg });
+    const prompt: string = generateObject.mock.calls[0][0].prompt;
+    expect(prompt).toContain('{gender, select, male {...} female {...} other {...}}');
+    expect(prompt).toContain('Nest the plural block inside each select branch.');
+  });
+
+  it('asks again, for the failing languages only, when a message has the wrong categories', async () => {
+    const key = await createApiKey();
+    generateObject
+      .mockResolvedValueOnce(
+        aiResult({ fr: FR, ru: '{count, plural, one {{count} товар} other {{count} товара}}' }),
+      )
+      .mockResolvedValueOnce(aiResult({ ru: RU }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: '{count} articles',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr', 'ru'],
+      format: { plural: 'cardinal' },
+    });
+
+    expect(out).toEqual({ fr: FR, ru: RU });
+    expect(generateObject).toHaveBeenCalledTimes(2);
+    const retry: string = generateObject.mock.calls[1][0].prompt;
+    expect(retry).toContain(
+      '- ru: the plural categories for ru must be exactly: few, many, one, other (got: one, other)',
+    );
+    expect(retry).toContain('Return ONLY a JSON object with these keys: ru.');
+    // both calls are billed
+    const requests = await prisma.lLMRequest.findMany({ where: { apiKey: key.key } });
+    expect(requests).toHaveLength(2);
+    const after = await prisma.translationsApiKeys.findUnique({ where: { key: key.key } });
+    expect(after?.number_of_requests).toBe(2);
+  });
+
+  it('repairs a merely incomplete plural after the retry, and drops what it cannot repair', async () => {
+    const key = await createApiKey();
+    const twoForms = '{count, plural, one {{count} article} other {{count} articles}}';
+    generateObject
+      .mockResolvedValueOnce(aiResult({ fr: twoForms, ru: 'просто текст' }))
+      .mockResolvedValueOnce(aiResult({ fr: twoForms, ru: 'всё ещё текст' }));
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: '{count} articles',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr', 'ru'],
+      format: { plural: 'cardinal' },
+    });
+
+    expect(out.fr).toBe(
+      '{count, plural, one {{count} article} other {{count} articles} many {{count} articles}}',
+    );
+    expect(out.ru).toBeUndefined();
+  });
+
+  it('a model failure in the format flow returns {} like the plain one', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValue(new Error('mistral exploded'));
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: '{count} articles',
+      sourceLanguage: 'fr',
+      targetLanguages: ['fr', 'ru'],
+      format: { plural: 'cardinal' },
+    });
+    expect(out).toEqual({});
+  });
+});
