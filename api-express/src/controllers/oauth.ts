@@ -66,8 +66,10 @@ const router: express.Router = express.Router();
 const requestLimiter = rateLimit({
   windowMs: 10 * 1000,
   limit: 30,
-  message: 'Too many requests, please try again later.',
+  message: { ok: false, error: 'Too many requests, please try again later.', error_code: 'RATE_LIMITED' },
   statusCode: 429,
+  standardHeaders: 'draft-7',
+  legacyHeaders: true,
 });
 
 router.get(

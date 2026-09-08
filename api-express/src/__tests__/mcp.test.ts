@@ -143,9 +143,20 @@ describe('the endpoint', () => {
     expect(res.status).toBe(401);
   });
 
-  it('is stateless: GET and DELETE are 405', async () => {
-    expect((await request(app()).get('/mcp')).status).toBe(405);
+  it('is stateless: GET redirects to the tool listing, DELETE is 405', async () => {
+    expect((await request(app()).get('/mcp')).status).toBe(302);
     expect((await request(app()).delete('/mcp')).status).toBe(405);
+  });
+
+  it('serves the public tool listing at GET /mcp/tools', async () => {
+    const res = await request(app()).get('/mcp/tools');
+    expect(res.status).toBe(200);
+    expect(res.body.name).toBe('i18n-keyless');
+    expect(res.body.tools.length).toBeGreaterThan(0);
+    const names = res.body.tools.map((t: { name: string }) => t.name);
+    expect(names).toContain('get_project');
+    expect(names).toContain('translate');
+    expect(names).toContain('search_docs');
   });
 
   it('answers initialize without a session id', async () => {

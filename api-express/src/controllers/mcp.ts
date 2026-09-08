@@ -681,8 +681,10 @@ const mcpLimiter = rateLimit({
   windowMs: 10 * 1000,
   limit: 60,
   keyGenerator: (req: express.Request) => (req.headers.authorization as string) || req.ip || 'unknown',
-  message: 'Too many requests, please try again later.',
+  message: { ok: false, error: 'Too many requests, please try again later.', error_code: 'RATE_LIMITED' },
   statusCode: 429,
+  standardHeaders: 'draft-7',
+  legacyHeaders: true,
 });
 
 // The `WWW-Authenticate` challenge names the resource metadata URL, built on the instance's
@@ -727,9 +729,47 @@ router.post(
   }),
 );
 
-// Stateless: there is no SSE stream to open and no session to end.
+/**
+ * Public tool listing: agents can discover what the MCP server offers before authenticating.
+ * Scoped the same way the authenticated server is — every tool is listed with its scope, name,
+ * description, and input schema hint.
+ */
+const PUBLIC_TOOLS = [
+  { name: 'get_started', scope: 'i18n:read', description: 'The install and init instructions for this project, with its public API key, primary language and supported languages already filled in.' },
+  { name: 'search_docs', scope: 'i18n:read', description: 'Full-text search over the i18n-keyless documentation (llms.txt).' },
+  { name: 'list_languages', scope: 'i18n:read', description: 'The 48 supported language codes with their names and App Store locales.' },
+  { name: 'get_project', scope: 'i18n:read', description: 'The project this token is bound to: public key, app name, languages, usage and subscription status.' },
+  { name: 'list_projects', scope: 'i18n:read', description: 'Every project of the signed-in user.' },
+  { name: 'list_translations', scope: 'i18n:read', description: 'The translation rows of the project, at most 100 per call; pass the returned cursor to continue.' },
+  { name: 'get_translation', scope: 'i18n:read', description: 'One row, addressed by its source text (plus context and namespace).' },
+  { name: 'translate', scope: 'i18n:write', description: 'Translate one source string into the project languages (AI, billed as usual) and store the row.' },
+  { name: 'override_translation', scope: 'i18n:write', description: 'Set one language of one row by hand.' },
+  { name: 'migrate_translation', scope: 'i18n:write', description: 'Import one string the project already had translated elsewhere (no AI call, nothing billed).' },
+  { name: 'delete_translation', scope: 'i18n:write', description: 'DESTRUCTIVE: deletes one row for every language. Requires confirm: true.' },
+  { name: 'set_project_languages', scope: 'i18n:write', description: 'Set the supported languages, and the primary language while the project has no translation yet.' },
+  { name: 'create_project', scope: 'i18n:account', description: 'Create another project on this instance (admin only).' },
+  { name: 'invite_member', scope: 'i18n:account', description: 'Add a person to this project. Requires confirm: true.' },
+  { name: 'remove_member', scope: 'i18n:account', description: 'Remove a person from this project. Requires confirm: true.' },
+] as const;
+
+router.get(
+  '/tools',
+  mcpLimiter,
+  (_req: express.Request, res: express.Response) => {
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json({
+      name: 'i18n-keyless',
+      version: '1.0.0',
+      description: 'Keyless i18n — the source string is the key, translations are made by AI at runtime.',
+      auth: { type: 'oauth2', authorization_server: '/.well-known/oauth-authorization-server' },
+      tools: PUBLIC_TOOLS,
+    });
+  },
+);
+
+// GET /mcp redirects to the public tool listing so agents can discover tools before auth.
 router.get('/', (_req, res) => {
-  res.status(405).set('Allow', 'POST').send({ error: 'Method not allowed' });
+  res.redirect(302, '/mcp/tools');
 });
 router.delete('/', (_req, res) => {
   res.status(405).set('Allow', 'POST').send({ error: 'Method not allowed' });

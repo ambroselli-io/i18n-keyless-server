@@ -106,13 +106,11 @@ app.get(
   }),
 );
 
-// Add header with API version to compare with client.
-// app.use((_req, res, next) => {
-//   res.header('X-API-VERSION', VERSION);
-//   // See: https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Expose-Headers
-//   res.header('Access-Control-Expose-Headers', 'X-API-VERSION');
-//   next();
-// });
+app.use((_req, res, next) => {
+  res.header('API-Version', '3');
+  res.header('Access-Control-Expose-Headers', 'API-Version, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After');
+  next();
+});
 
 // Pre middleware
 app.use(express.urlencoded({ extended: true }));

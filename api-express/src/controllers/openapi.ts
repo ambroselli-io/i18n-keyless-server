@@ -9,6 +9,10 @@ function buildSpec() {
   const langs = V3_LANGS as unknown as string[];
   const langEnum = { type: 'string' as const, enum: langs };
 
+  const jsonContent = (schema: Record<string, unknown>) => ({
+    content: { 'application/json': { schema } },
+  });
+
   return {
     openapi: '3.1.0',
     info: {
@@ -20,6 +24,15 @@ function buildSpec() {
         'SDKs for React, React Native, Node.js, Vue, Angular, Laravel, Rails, Flutter, Python, Go, Swift, Kotlin.',
       contact: { url: 'https://i18n-keyless.com', email: 'arnaud@ambroselli.io' },
       license: { name: 'Elastic License 2.0', url: 'https://www.elastic.co/licensing/elastic-license' },
+      'x-api-versioning': {
+        strategy: 'header',
+        header: 'API-Version',
+        current: '3',
+        policy:
+          'The API-Version response header declares the current version. ' +
+          'SDK clients send their own version in the Version request header; the API answers in the matching wire dialect (v2 or v3 language codes). ' +
+          'Breaking changes increment the major version. Deprecated features are announced in the changelog and removed no earlier than 6 months after the announcement.',
+      },
     },
     servers: [
       { url: appUrl(), description: 'This instance' },
@@ -50,7 +63,7 @@ function buildSpec() {
           responses: {
             '200': {
               description: 'Translations keyed by language code',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/AllTranslationsResponse' } } },
+              ...jsonContent({ $ref: '#/components/schemas/AllTranslationsResponse' }),
             },
             '401': { $ref: '#/components/responses/Unauthorized' },
             '429': { $ref: '#/components/responses/TooManyRequests' },
@@ -90,7 +103,7 @@ function buildSpec() {
           responses: {
             '200': {
               description: 'Translation row',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/TranslationResponse' } } },
+              ...jsonContent({ $ref: '#/components/schemas/TranslationResponse' }),
             },
             '400': { $ref: '#/components/responses/BadRequest' },
             '401': { $ref: '#/components/responses/Unauthorized' },
@@ -112,7 +125,7 @@ function buildSpec() {
           responses: {
             '200': {
               description: 'Translation dictionary for the requested language',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/TranslationResponse' } } },
+              ...jsonContent({ $ref: '#/components/schemas/TranslationResponse' }),
             },
             '401': { $ref: '#/components/responses/Unauthorized' },
             '429': { $ref: '#/components/responses/TooManyRequests' },
@@ -132,12 +145,23 @@ function buildSpec() {
           security: [{ oauth2: [...SCOPES] }],
           requestBody: {
             required: true,
-            content: { 'application/json': { schema: { type: 'object', description: 'JSON-RPC request' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/JsonRpcRequest' },
+              },
+            },
           },
           responses: {
-            '200': { description: 'JSON-RPC response' },
+            '200': {
+              description: 'JSON-RPC response',
+              ...jsonContent({ $ref: '#/components/schemas/JsonRpcResponse' }),
+            },
             '401': { $ref: '#/components/responses/Unauthorized' },
-            '405': { description: 'Method not allowed (use POST)' },
+            '405': {
+              description: 'Method not allowed (use POST)',
+              ...jsonContent({ $ref: '#/components/schemas/ErrorResponse' }),
+            },
+            '429': { $ref: '#/components/responses/TooManyRequests' },
           },
         },
       },
@@ -150,7 +174,7 @@ function buildSpec() {
           responses: {
             '200': {
               description: 'Instance status',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/InstanceResponse' } } },
+              ...jsonContent({ $ref: '#/components/schemas/InstanceResponse' }),
             },
           },
         },
@@ -162,8 +186,11 @@ function buildSpec() {
           tags: ['Instance'],
           security: [{ jwtCookie: [] }],
           responses: {
-            '200': { description: 'Current settings with source (env or file) for each' },
-            '403': { description: 'Not an admin' },
+            '200': {
+              description: 'Current settings with source (env or file) for each',
+              ...jsonContent({ $ref: '#/components/schemas/InstanceSettingsResponse' }),
+            },
+            '403': { $ref: '#/components/responses/Forbidden' },
           },
         },
         put: {
@@ -189,9 +216,58 @@ function buildSpec() {
             },
           },
           responses: {
-            '200': { description: 'Updated settings' },
+            '200': {
+              description: 'Updated settings',
+              ...jsonContent({ $ref: '#/components/schemas/InstanceSettingsResponse' }),
+            },
             '400': { $ref: '#/components/responses/BadRequest' },
-            '403': { description: 'Not an admin' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+          },
+        },
+      },
+      '/instance/settings/ai-check': {
+        post: {
+          operationId: 'checkAiProvider',
+          summary: 'Test an AI provider configuration (admin only)',
+          description: 'Makes one call with the supplied (or saved) AI settings and returns the result.',
+          tags: ['Instance'],
+          security: [{ jwtCookie: [] }],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    ai_provider: { type: 'string', nullable: true },
+                    ai_model: { type: 'string', nullable: true },
+                    ai_api_key: { type: 'string', nullable: true },
+                    ai_base_url: { type: 'string', nullable: true },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'AI check result',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  ok: { type: 'boolean' },
+                  data: {
+                    type: 'object',
+                    properties: {
+                      model_id: { type: 'string' },
+                      reply: { type: 'string' },
+                    },
+                  },
+                  error: { type: 'string' },
+                  message: { type: 'string' },
+                },
+              }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '403': { $ref: '#/components/responses/Forbidden' },
           },
         },
       },
@@ -201,7 +277,13 @@ function buildSpec() {
           summary: 'List projects of the signed-in user',
           tags: ['Project'],
           security: [{ jwtCookie: [] }],
-          responses: { '200': { description: 'Array of projects with usage stats' } },
+          responses: {
+            '200': {
+              description: 'Array of projects with usage stats',
+              ...jsonContent({ $ref: '#/components/schemas/ProjectsResponse' }),
+            },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
         },
         post: {
           operationId: 'createProject',
@@ -225,9 +307,54 @@ function buildSpec() {
             },
           },
           responses: {
-            '200': { description: 'Created project with invitation' },
+            '200': {
+              description: 'Created project with invitation',
+              ...jsonContent({ $ref: '#/components/schemas/CreateProjectResponse' }),
+            },
             '400': { $ref: '#/components/responses/BadRequest' },
-            '403': { description: 'Not an admin' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+          },
+        },
+      },
+      '/project/status': {
+        put: {
+          operationId: 'setProjectStatus',
+          summary: 'Pause or resume a project (admin only)',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['active'],
+                  properties: {
+                    active: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Updated project',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  ok: { const: true },
+                  data: {
+                    type: 'object',
+                    properties: { project: { $ref: '#/components/schemas/Project' } },
+                  },
+                  error: { type: 'string' },
+                  message: { type: 'string' },
+                },
+              }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+            '404': { $ref: '#/components/responses/NotFound' },
           },
         },
       },
@@ -238,7 +365,90 @@ function buildSpec() {
           tags: ['Project'],
           security: [{ jwtCookie: [], bearerApiKey: [] }],
           responses: {
-            '200': { description: 'All translations for the project, last 30 days' },
+            '200': {
+              description: 'All translations for the project, last 30 days',
+              ...jsonContent({ $ref: '#/components/schemas/ProjectTranslationsResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/project/translations/export': {
+        get: {
+          operationId: 'exportProjectTranslations',
+          summary: 'Export all project translations as a JSON file',
+          description: 'Downloads every row as a JSON file (no 30-day window). Use ?namespace= to narrow.',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          parameters: [
+            { name: 'namespace', in: 'query', schema: { type: 'string' }, description: 'Limit to one namespace' },
+          ],
+          responses: {
+            '200': {
+              description: 'JSON export file',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  exported_at: { type: 'string', format: 'date-time' },
+                  primary_language: { type: 'string' },
+                  languages: { type: 'array', items: { type: 'string' } },
+                  translations: { type: 'array', items: { $ref: '#/components/schemas/TranslationRow' } },
+                },
+              }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/project/translations/{id}': {
+        put: {
+          operationId: 'updateTranslation',
+          summary: 'Override one language of a translation',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['language', 'value'],
+                  properties: {
+                    language: langEnum,
+                    value: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Updated',
+              ...jsonContent({ $ref: '#/components/schemas/OkResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+        delete: {
+          operationId: 'deleteTranslation',
+          summary: 'Delete a translation row',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
+          ],
+          responses: {
+            '200': {
+              description: 'Deleted',
+              ...jsonContent({ $ref: '#/components/schemas/OkResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
             '401': { $ref: '#/components/responses/Unauthorized' },
           },
         },
@@ -249,7 +459,14 @@ function buildSpec() {
           summary: 'Get project languages',
           tags: ['Project'],
           security: [{ jwtCookie: [], bearerApiKey: [] }],
-          responses: { '200': { description: 'Primary and supported languages, canChangePrimary flag' } },
+          responses: {
+            '200': {
+              description: 'Primary and supported languages, canChangePrimary flag',
+              ...jsonContent({ $ref: '#/components/schemas/ProjectLanguagesResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
         },
         put: {
           operationId: 'setProjectLanguages',
@@ -271,8 +488,97 @@ function buildSpec() {
             },
           },
           responses: {
-            '200': { description: 'Updated languages' },
+            '200': {
+              description: 'Updated languages',
+              ...jsonContent({ $ref: '#/components/schemas/ProjectLanguagesResponse' }),
+            },
             '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/project/users': {
+        get: {
+          operationId: 'getProjectUsers',
+          summary: 'List project members',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          responses: {
+            '200': {
+              description: 'List of project members',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  ok: { const: true },
+                  data: {
+                    type: 'object',
+                    properties: {
+                      users: { type: 'array', items: { $ref: '#/components/schemas/ProjectMembership' } },
+                    },
+                  },
+                  error: { type: 'string' },
+                  message: { type: 'string' },
+                },
+              }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/project/add-user-to-project': {
+        post: {
+          operationId: 'addUserToProject',
+          summary: 'Invite a member to the project',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['email'],
+                  properties: { email: { type: 'string', format: 'email' } },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Invitation returned (the instance sends no email)',
+              ...jsonContent({ $ref: '#/components/schemas/InvitationResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/project/remove-user-from-project': {
+        post: {
+          operationId: 'removeUserFromProject',
+          summary: 'Remove a member from the project',
+          tags: ['Project'],
+          security: [{ jwtCookie: [], bearerApiKey: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['email'],
+                  properties: { email: { type: 'string', format: 'email' } },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Member removed',
+              ...jsonContent({ $ref: '#/components/schemas/OkResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
           },
         },
       },
@@ -298,7 +604,10 @@ function buildSpec() {
             },
           },
           responses: {
-            '200': { description: 'Signed in, JWT cookie set' },
+            '200': {
+              description: 'Signed in, JWT cookie set',
+              ...jsonContent({ $ref: '#/components/schemas/UserResponse' }),
+            },
             '400': { $ref: '#/components/responses/BadRequest' },
           },
         },
@@ -325,7 +634,10 @@ function buildSpec() {
             },
           },
           responses: {
-            '200': { description: 'Admin created, JWT cookie set' },
+            '200': {
+              description: 'Admin created, JWT cookie set',
+              ...jsonContent({ $ref: '#/components/schemas/UserResponse' }),
+            },
             '400': { $ref: '#/components/responses/BadRequest' },
           },
         },
@@ -336,7 +648,59 @@ function buildSpec() {
           summary: 'Current user',
           tags: ['Auth'],
           security: [{ jwtCookie: [] }],
-          responses: { '200': { description: 'The signed-in user' } },
+          responses: {
+            '200': {
+              description: 'The signed-in user',
+              ...jsonContent({ $ref: '#/components/schemas/UserResponse' }),
+            },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+          },
+        },
+      },
+      '/user/admin': {
+        put: {
+          operationId: 'setUserAdmin',
+          summary: 'Promote or demote a user (admin only)',
+          tags: ['Auth'],
+          security: [{ jwtCookie: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['email', 'is_admin'],
+                  properties: {
+                    email: { type: 'string', format: 'email' },
+                    is_admin: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Updated user',
+              ...jsonContent({ $ref: '#/components/schemas/UserResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+            '404': { $ref: '#/components/responses/NotFound' },
+          },
+        },
+      },
+      '/user/logout': {
+        post: {
+          operationId: 'logout',
+          summary: 'Sign out',
+          tags: ['Auth'],
+          security: [{ jwtCookie: [] }],
+          responses: {
+            '200': {
+              description: 'Logged out, cookie cleared',
+              ...jsonContent({ $ref: '#/components/schemas/OkResponse' }),
+            },
+          },
         },
       },
       '/up': {
@@ -345,7 +709,12 @@ function buildSpec() {
           summary: 'Health check',
           description: 'Returns 200 OK. Used by ONCE and container orchestrators.',
           tags: ['System'],
-          responses: { '200': { description: 'OK' } },
+          responses: {
+            '200': {
+              description: 'OK',
+              content: { 'text/plain': { schema: { type: 'string', example: 'OK' } } },
+            },
+          },
         },
       },
       '/openapi.json': {
@@ -354,7 +723,10 @@ function buildSpec() {
           summary: 'This OpenAPI specification',
           tags: ['System'],
           responses: {
-            '200': { description: 'The OpenAPI 3.1 specification', content: { 'application/json': {} } },
+            '200': {
+              description: 'The OpenAPI 3.1 specification',
+              content: { 'application/json': { schema: { type: 'object', description: 'OpenAPI 3.1 document' } } },
+            },
           },
         },
       },
@@ -363,7 +735,12 @@ function buildSpec() {
           operationId: 'oauthAuthorizationServerMetadata',
           summary: 'OAuth 2.1 authorization server metadata',
           tags: ['OAuth'],
-          responses: { '200': { description: 'RFC 8414 metadata' } },
+          responses: {
+            '200': {
+              description: 'RFC 8414 metadata',
+              ...jsonContent({ $ref: '#/components/schemas/OAuthServerMetadata' }),
+            },
+          },
         },
       },
       '/authorize': {
@@ -371,7 +748,18 @@ function buildSpec() {
           operationId: 'oauthAuthorize',
           summary: 'OAuth 2.1 authorization endpoint',
           tags: ['OAuth'],
-          responses: { '302': { description: 'Redirect to consent page' } },
+          parameters: [
+            { name: 'response_type', in: 'query', required: true, schema: { type: 'string', enum: ['code'] } },
+            { name: 'client_id', in: 'query', required: true, schema: { type: 'string' } },
+            { name: 'redirect_uri', in: 'query', required: true, schema: { type: 'string', format: 'uri' } },
+            { name: 'scope', in: 'query', schema: { type: 'string' } },
+            { name: 'state', in: 'query', schema: { type: 'string' } },
+            { name: 'code_challenge', in: 'query', required: true, schema: { type: 'string' } },
+            { name: 'code_challenge_method', in: 'query', required: true, schema: { type: 'string', enum: ['S256'] } },
+          ],
+          responses: {
+            '302': { description: 'Redirect to consent page' },
+          },
         },
       },
       '/token': {
@@ -379,8 +767,31 @@ function buildSpec() {
           operationId: 'oauthToken',
           summary: 'OAuth 2.1 token endpoint',
           tags: ['OAuth'],
-          requestBody: { content: { 'application/x-www-form-urlencoded': {} } },
-          responses: { '200': { description: 'Access token' } },
+          requestBody: {
+            required: true,
+            content: {
+              'application/x-www-form-urlencoded': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    grant_type: { type: 'string', enum: ['authorization_code', 'refresh_token'] },
+                    code: { type: 'string' },
+                    redirect_uri: { type: 'string', format: 'uri' },
+                    client_id: { type: 'string' },
+                    code_verifier: { type: 'string' },
+                    refresh_token: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Access token',
+              ...jsonContent({ $ref: '#/components/schemas/OAuthTokenResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+          },
         },
       },
       '/register': {
@@ -388,8 +799,32 @@ function buildSpec() {
           operationId: 'oauthRegister',
           summary: 'OAuth 2.1 dynamic client registration',
           tags: ['OAuth'],
-          requestBody: { content: { 'application/json': {} } },
-          responses: { '201': { description: 'Registered client' } },
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['redirect_uris'],
+                  properties: {
+                    client_name: { type: 'string' },
+                    redirect_uris: { type: 'array', items: { type: 'string', format: 'uri' } },
+                    grant_types: { type: 'array', items: { type: 'string' } },
+                    response_types: { type: 'array', items: { type: 'string' } },
+                    token_endpoint_auth_method: { type: 'string' },
+                    scope: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '201': {
+              description: 'Registered client',
+              ...jsonContent({ $ref: '#/components/schemas/OAuthClientRegistration' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+          },
         },
       },
     },
@@ -425,22 +860,43 @@ function buildSpec() {
         },
       },
       schemas: {
+        OkResponse: {
+          type: 'object',
+          required: ['ok'],
+          properties: {
+            ok: { const: true },
+          },
+        },
+        ErrorResponse: {
+          type: 'object',
+          required: ['ok', 'error', 'error_code'],
+          properties: {
+            ok: { const: false },
+            error: { type: 'string', description: 'Human-readable error message' },
+            error_code: { type: 'string', description: 'Machine-readable error code (e.g. BAD_REQUEST, NOT_FOUND, RATE_LIMITED)' },
+            data: { description: 'Null or partial data for the client to recover' },
+            message: { type: 'string' },
+          },
+        },
         AllTranslationsResponse: {
           type: 'object',
+          required: ['ok', 'data'],
           properties: {
             ok: { type: 'boolean' },
             data: {
               type: 'object',
+              required: ['translations', 'uniqueId', 'lastRefresh'],
               properties: {
                 translations: {
                   type: 'object',
+                  description: 'Keyed by language code; each value is a dictionary of source_text → translated_text',
                   additionalProperties: {
                     type: 'object',
                     additionalProperties: { type: 'string' },
                   },
                 },
-                uniqueId: { type: 'string' },
-                lastRefresh: { type: 'string', nullable: true },
+                uniqueId: { type: 'string', description: 'Device/session unique id for analytics' },
+                lastRefresh: { type: 'string', nullable: true, description: 'Epoch ms of this payload, to pass as last_refresh next time' },
               },
             },
             error: { type: 'string' },
@@ -449,43 +905,290 @@ function buildSpec() {
         },
         TranslationResponse: {
           type: 'object',
+          required: ['ok', 'data'],
           properties: {
             ok: { type: 'boolean' },
             data: {
               type: 'object',
+              required: ['translation'],
               properties: {
-                translation: { type: 'object', nullable: true },
+                translation: {
+                  nullable: true,
+                  description: 'The translation row, keyed by language code, plus id/context/namespace',
+                  $ref: '#/components/schemas/TranslationRow',
+                },
               },
             },
             error: { type: 'string' },
             message: { type: 'string' },
           },
+        },
+        TranslationRow: {
+          type: 'object',
+          description: 'One translation row: the source text plus one value per language',
+          properties: {
+            id: { type: 'integer' },
+            source_text: { type: 'string' },
+            source_lang: { type: 'string' },
+            context: { type: 'string' },
+            namespace: { type: 'string' },
+            origin_language: { type: 'string' },
+          },
+          additionalProperties: { type: 'string', nullable: true, description: 'Language code → translated text' },
         },
         InstanceResponse: {
           type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              required: ['needs_setup', 'version', 'licensed', 'ai_configured', 'project_count', 'free_project_limit'],
+              properties: {
+                needs_setup: { type: 'boolean', description: 'True when the first account still has to be created' },
+                version: { type: 'string' },
+                sentry_dsn: { type: 'string', nullable: true },
+                licensed: { type: 'boolean', description: 'Whether a valid lifetime licence is present' },
+                ai_configured: { type: 'boolean', description: 'Whether the AI provider has a key' },
+                project_count: { type: 'integer' },
+                free_project_limit: { type: 'integer', description: 'How many projects the free edition allows' },
+              },
+            },
+          },
+        },
+        InstanceSettingsResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              description: 'Each setting has a value and a source (env or file)',
+              additionalProperties: {
+                type: 'object',
+                properties: {
+                  value: { type: 'string', nullable: true },
+                  source: { type: 'string', enum: ['env', 'file', 'default'] },
+                  locked: { type: 'boolean', description: 'True when the environment owns this value' },
+                },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        Project: {
+          type: 'object',
+          properties: {
+            key: { type: 'string', description: 'Public API key (bearer token)' },
+            private_key: { type: 'string', description: 'Admin/management key' },
+            app_name: { type: 'string' },
+            primary_language: { type: 'string', nullable: true },
+            supported_languages: { type: 'string', description: 'Comma-separated language codes' },
+            activated_at: { type: 'string', format: 'date-time', nullable: true },
+            deactivated_at: { type: 'string', format: 'date-time', nullable: true },
+            number_of_translations: { type: 'integer' },
+            translations_llm_tokens: { type: 'integer' },
+            translations_tokens_euros: { type: 'number' },
+            running_monthly_usage: { type: 'integer' },
+            running_monthly_usage_euros: { type: 'number' },
+            billing_url: { type: 'string', nullable: true },
+          },
+        },
+        ProjectsResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              required: ['projects'],
+              properties: {
+                projects: { type: 'array', items: { $ref: '#/components/schemas/Project' } },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        CreateProjectResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              required: ['project'],
+              properties: {
+                project: { $ref: '#/components/schemas/Project' },
+                invitation: { $ref: '#/components/schemas/Invitation' },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        ProjectTranslationsResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              required: ['primaryLanguage', 'translations', 'supportedLanguages'],
+              properties: {
+                primaryLanguage: { type: 'string' },
+                translations: { type: 'array', items: { $ref: '#/components/schemas/TranslationRow' } },
+                supportedLanguages: { type: 'array', items: { type: 'string' } },
+                apiKeyInfos: { $ref: '#/components/schemas/Project' },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        ProjectLanguagesResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              required: ['primaryLanguage', 'supportedLanguages', 'canChangePrimary'],
+              properties: {
+                primaryLanguage: { type: 'string', nullable: true },
+                supportedLanguages: { type: 'array', items: { type: 'string' } },
+                canChangePrimary: { type: 'boolean', description: 'True while the project has no translation rows' },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        ProjectMembership: {
+          type: 'object',
+          properties: {
+            email: { type: 'string', format: 'email' },
+            translations_api_key: { type: 'string' },
+            User: { $ref: '#/components/schemas/User' },
+          },
+        },
+        User: {
+          type: 'object',
+          properties: {
+            email: { type: 'string', format: 'email' },
+            is_admin: { type: 'boolean' },
+            new_user_token: { type: 'string', nullable: true },
+            created_at: { type: 'string', format: 'date-time' },
+          },
+        },
+        UserResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              required: ['user'],
+              properties: {
+                user: { $ref: '#/components/schemas/User' },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        Invitation: {
+          type: 'object',
+          nullable: true,
+          description: 'Null when the user already has an account',
+          properties: {
+            email: { type: 'string', format: 'email' },
+            url: { type: 'string', format: 'uri', description: 'Set-password link' },
+            message: { type: 'string', description: 'Copy-pasteable invitation text' },
+          },
+        },
+        InvitationResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
           properties: {
             ok: { type: 'boolean' },
             data: {
               type: 'object',
               properties: {
-                needs_setup: { type: 'boolean' },
-                version: { type: 'string' },
-                licensed: { type: 'boolean' },
-                ai_configured: { type: 'boolean' },
-                project_count: { type: 'integer' },
-                free_project_limit: { type: 'integer' },
+                invitation: { $ref: '#/components/schemas/Invitation' },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        JsonRpcRequest: {
+          type: 'object',
+          required: ['jsonrpc', 'method'],
+          properties: {
+            jsonrpc: { const: '2.0' },
+            id: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+            method: { type: 'string', description: 'MCP method (initialize, tools/list, tools/call, resources/read, …)' },
+            params: { type: 'object', description: 'Method-specific parameters' },
+          },
+        },
+        JsonRpcResponse: {
+          type: 'object',
+          required: ['jsonrpc'],
+          properties: {
+            jsonrpc: { const: '2.0' },
+            id: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+            result: { description: 'Method-specific result' },
+            error: {
+              type: 'object',
+              properties: {
+                code: { type: 'integer' },
+                message: { type: 'string' },
+                data: {},
               },
             },
           },
         },
-        ErrorResponse: {
+        OAuthServerMetadata: {
           type: 'object',
+          description: 'RFC 8414 OAuth Authorization Server Metadata',
           properties: {
-            ok: { const: false },
-            error: { type: 'string' },
-            error_code: { type: 'string' },
-            data: {},
-            message: { type: 'string' },
+            issuer: { type: 'string', format: 'uri' },
+            authorization_endpoint: { type: 'string', format: 'uri' },
+            token_endpoint: { type: 'string', format: 'uri' },
+            registration_endpoint: { type: 'string', format: 'uri' },
+            revocation_endpoint: { type: 'string', format: 'uri' },
+            scopes_supported: { type: 'array', items: { type: 'string' } },
+            response_types_supported: { type: 'array', items: { type: 'string' } },
+            code_challenge_methods_supported: { type: 'array', items: { type: 'string' } },
+            token_endpoint_auth_methods_supported: { type: 'array', items: { type: 'string' } },
+            service_documentation: { type: 'string', format: 'uri' },
+          },
+        },
+        OAuthTokenResponse: {
+          type: 'object',
+          required: ['access_token', 'token_type'],
+          properties: {
+            access_token: { type: 'string' },
+            token_type: { type: 'string', enum: ['bearer'] },
+            expires_in: { type: 'integer', description: 'Lifetime in seconds' },
+            refresh_token: { type: 'string' },
+            scope: { type: 'string' },
+          },
+        },
+        OAuthClientRegistration: {
+          type: 'object',
+          required: ['client_id'],
+          properties: {
+            client_id: { type: 'string' },
+            client_secret: { type: 'string', description: 'Only for confidential clients' },
+            client_name: { type: 'string' },
+            redirect_uris: { type: 'array', items: { type: 'string', format: 'uri' } },
+            grant_types: { type: 'array', items: { type: 'string' } },
+            response_types: { type: 'array', items: { type: 'string' } },
+            token_endpoint_auth_method: { type: 'string' },
+            scope: { type: 'string' },
           },
         },
       },
@@ -498,9 +1201,17 @@ function buildSpec() {
           description: 'Missing or invalid credentials',
           content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
         },
+        Forbidden: {
+          description: 'Insufficient permissions (e.g. not an admin)',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+        },
+        NotFound: {
+          description: 'Resource not found',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+        },
         TooManyRequests: {
-          description: 'Rate limit exceeded',
-          content: { 'application/json': { schema: { type: 'object', properties: { message: { type: 'string' } } } } },
+          description: 'Rate limit exceeded. Check the RateLimit-* response headers and Retry-After.',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
         },
       },
     },
