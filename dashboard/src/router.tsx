@@ -9,6 +9,7 @@ import ActivatedKey from '@app/pages/ActivatedKey';
 import Translations from '@app/pages/Translations';
 import OAuthConsent from '@app/pages/OAuthConsent';
 import Settings from '@app/pages/Settings';
+import AgentSetup from '@app/pages/AgentSetup';
 import RestrictedRoute from '@app/components/RestrictedRoute';
 
 /**
@@ -41,6 +42,9 @@ const routes = [
     }),
     component: Login,
   }),
+  // Generic on purpose: the MCP card names no project and carries no key, so it is a page
+  // of the product, not of a project.
+  createRoute({ getParentRoute: () => rootRoute, path: '/agent', component: AgentSetup }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/dashboard',

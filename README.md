@@ -76,6 +76,20 @@ Build the image from source: `docker build -f self-hosted/Dockerfile -t i18n-key
 - **The licence is checked offline.** An Ed25519 signature against the public key in
   `api-express/src/service/license.ts`. The server never calls home.
 
+## What it does not do
+
+- **48 target languages**, no others: one `t_<lang>` column each.
+- **The first request of a never-seen string is an AI call**, about 500 ms for a short UI
+  string; every later request is a cache hit, and concurrent misses are coalesced into one call.
+- **Plurals, ordinals and gender go through `count` / `ordinal` / `select`**: the model writes
+  one ICU message per language, validated against `Intl.PluralRules`. There is no hand-authored
+  ICU and no date / number formatting; that is the client's `Intl`.
+- **No translation memory, glossary, in-context editor, screenshot context or translator
+  workflow, and no custom prompt.** Meaning goes in `context` per string; corrections are made by
+  hand in the dashboard and are never overwritten by the AI; a per-cell mark records a human review.
+- **Translations live in the database, not in git.** The dashboard exports a project to JSON.
+- **UI strings only**: not documents, not pages rendered at build time.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). This repository is a published mirror of the

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Translations from '@app/pages/Translations';
+import { usePageTitle } from '@app/zustand/page-title';
 import { renderRoute } from '@app/__tests__/helpers/render';
 import { mockRoute, requestsFor, deferred } from '@app/__tests__/helpers/http';
 import { aProject, aTranslation, translationsPayload } from '@app/__tests__/helpers/fixtures';
@@ -77,9 +78,24 @@ describe('Translations project identity', () => {
 
     await showTranslations();
 
-    expect(await screen.findByRole('heading', { name: 'Translations - Alpha' })).toBeInTheDocument();
-    expect(screen.getByText(/2 translations/)).toBeInTheDocument();
+    // The title itself is in the top bar now, published by the page: see the assertion on
+    // the store below and components/header.test.tsx for where it is rendered.
+    expect(await screen.findByText(/2 translations/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: KEY })).toBeInTheDocument();
+  });
+
+  it('publishes its title to the top bar, and takes it back down on leaving', async () => {
+    mockRoute(
+      'GET',
+      '/project/translations',
+      translationsPayload({ apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY }) }),
+    );
+
+    const rendered = await showTranslations();
+    await waitFor(() => expect(usePageTitle.getState().title).toBe('Translations - Alpha'));
+
+    rendered.unmount();
+    expect(usePageTitle.getState().title).toBe('');
   });
 
   it('copies the API key when the user clicks it', async () => {
@@ -283,21 +299,16 @@ describe('Translations editing', () => {
 });
 
 describe('Translations agent setup', () => {
-  it('shows the MCP connect card on demand and hides it again', async () => {
+  // The MCP card names no project and carries no key, so it left the project toolbar for
+  // its own page in the top bar. Its content is covered by McpCard.test.tsx and the page
+  // by AgentSetup.test.tsx; the gate here is that the project page no longer offers it.
+  it('does not offer the agent card, which is not project-specific', async () => {
     mockRoute('GET', '/project/translations', translationsPayload());
-    const user = userEvent.setup();
     await showTranslations();
 
-    await screen.findByRole('heading', { name: /Translations - / });
-    expect(screen.queryByRole('region', { name: /Operate it from your agent/ })).not.toBeInTheDocument();
+    await screen.findByRole('button', { name: '+ New translation' });
 
-    await user.click(screen.getByRole('button', { name: 'Use from your agent' }));
-    const card = screen.getByRole('region', { name: /Operate it from your agent/ });
-    expect(card).toHaveTextContent('claude mcp add --transport http i18n-keyless');
-    // the card never carries the project key: the agent logs in on its own
-    expect(card).not.toHaveTextContent(KEY);
-
-    await user.click(screen.getByRole('button', { name: 'Hide agent setup' }));
+    expect(screen.queryByRole('button', { name: 'Use from your agent' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Operate it from your agent/ })).not.toBeInTheDocument();
   });
 });

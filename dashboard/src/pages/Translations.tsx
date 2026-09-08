@@ -17,10 +17,10 @@ import { EllipsisVerticalIcon, SparklesIcon, MagnifyingGlassIcon } from '@heroic
 import { Button } from '@app/components/ui/button';
 import useUser from '@app/zustand/user';
 import LanguagesModal from '@app/components/LanguagesModal';
-import McpCard from '@app/components/McpCard';
 import ProjectError from '@app/components/ProjectError';
 import { languageNames } from '@app/utils/languages';
 import InvitationMessage, { type Invitation } from '@app/components/InvitationMessage';
+import { useSetPageTitle } from '@app/zustand/page-title';
 
 const columnHelper = createColumnHelper<TranslationsResponse['data']['translations'][number]>();
 
@@ -1380,8 +1380,11 @@ export default function Translations() {
   const [showAddTranslationForm, setShowAddTranslationForm] = useState(false);
   const [showTeamManagementModal, setShowTeamManagementModal] = useState(false);
   const [showLanguagesModal, setShowLanguagesModal] = useState(false);
-  const [showMcpCard, setShowMcpCard] = useState(false);
   const [scrollToId, setScrollToId] = useState<number | string | null>(null);
+
+  // The title lives in the top bar, not above the toolbar: this page fills the window and
+  // an `<h1>` here pushed the counts and the API key off the right edge.
+  useSetPageTitle(apiKeyInfos?.app_name ? `Translations - ${apiKeyInfos.app_name}` : '');
 
   const availableNamespaces = React.useMemo(() => {
     const set = new Set<string>();
@@ -1695,9 +1698,8 @@ export default function Translations() {
   return (
     <div className="flex basis-full flex-col overflow-hidden">
       <div className="w-full pt-8">
-        <div className="mb-6 flex items-center justify-between">
-          <h1 className="mx-8 px-4 text-3xl font-bold">Translations - {apiKeyInfos?.app_name}</h1>
-          <div className="flex flex-col items-start justify-start gap-4 px-4 md:flex-row">
+        <div className="mb-6 flex items-start justify-between gap-4 px-8">
+          <div className="flex flex-col items-start justify-start gap-4 md:flex-row md:flex-wrap">
             <Button
               onClick={() => setShowAddTranslationForm(true)}
               type="button"
@@ -1740,13 +1742,6 @@ export default function Translations() {
               Languages
             </Button>
             <Button
-              onClick={() => setShowMcpCard(!showMcpCard)}
-              type="button"
-              className="special-shadow bg-neo-pink hover:bg-neo-pink/90 focus:ring-neo-pink rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-            >
-              {showMcpCard ? 'Hide agent setup' : 'Use from your agent'}
-            </Button>
-            <Button
               onClick={handleExportJson}
               type="button"
               className="special-shadow bg-neo-yellow hover:bg-neo-yellow/90 focus:ring-neo-yellow -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
@@ -1762,7 +1757,7 @@ export default function Translations() {
               Used in the last 30 days
             </Button> */}
           </div>
-          <p className="mx-8 px-4 text-sm text-gray-600">
+          <p className="shrink-0 text-sm text-gray-600">
             {translations.length} translations
             <br />
             <span data-testid="review-progress">
@@ -1784,12 +1779,6 @@ export default function Translations() {
         </div>
 
         <ProjectError error={reviewError} className="mb-4 px-8 text-sm text-red-600" />
-
-        {showMcpCard && (
-          <div className="mb-6 px-8">
-            <McpCard />
-          </div>
-        )}
 
         {showAddTranslationForm && (
           <div className="px-8">
