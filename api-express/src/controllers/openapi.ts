@@ -123,6 +123,33 @@ function buildSpec() {
           },
         },
       },
+      '/translate/bundle': {
+        get: {
+          operationId: 'exportTranslationBundle',
+          summary: 'Export the precompiled translation bundle',
+          description:
+            'Every namespace and every enabled language of the bearer project in one answer, with the per-namespace cursor a client passes back as last_refresh. For a build step, not for an app at runtime: commit the result as manifest.json plus one <namespace>/<lang>.json per dictionary and hand them to the SDK `bundle` option.',
+          tags: ['Translations'],
+          security: [{ bearerApiKey: [] }],
+          parameters: [
+            {
+              name: 'namespace',
+              in: 'query',
+              description: 'Comma-separated list of namespaces to export. Default: every namespace of the project.',
+              schema: { type: 'string' },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'The bundle',
+              ...jsonContent({ $ref: '#/components/schemas/BundleResponse' }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '401': { $ref: '#/components/responses/Unauthorized' },
+            '429': { $ref: '#/components/responses/TooManyRequests' },
+          },
+        },
+      },
       '/translate/{lang}': {
         get: {
           operationId: 'getTranslationsForLanguage',
@@ -1161,6 +1188,44 @@ function buildSpec() {
                   type: 'string',
                   nullable: true,
                   description: 'Epoch ms of this payload, to pass as last_refresh next time',
+                },
+              },
+            },
+            error: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        BundleResponse: {
+          type: 'object',
+          required: ['ok', 'data'],
+          properties: {
+            ok: { type: 'boolean' },
+            data: {
+              type: 'object',
+              nullable: true,
+              required: ['primaryLanguage', 'languages', 'exportedAt', 'namespaces'],
+              properties: {
+                primaryLanguage: langEnum,
+                languages: { type: 'array', items: langEnum },
+                exportedAt: { type: 'string', description: 'Epoch ms of the export' },
+                namespaces: {
+                  type: 'object',
+                  description: 'Keyed by namespace',
+                  additionalProperties: {
+                    type: 'object',
+                    required: ['lastRefresh', 'translations'],
+                    properties: {
+                      lastRefresh: {
+                        type: 'string',
+                        description: 'The cursor to seed the SDK with: its first fetch is then a delta',
+                      },
+                      translations: {
+                        type: 'object',
+                        description: 'Keyed by language code; each value is a dictionary of source_text → translated_text',
+                        additionalProperties: { type: 'object', additionalProperties: { type: 'string' } },
+                      },
+                    },
+                  },
                 },
               },
             },

@@ -13,6 +13,7 @@ import { catchErrors } from '~/middlewares/errors';
 import { oauthProvider, type Scope } from '~/service/oauth-provider';
 import { mcpUrl } from '~/controllers/oauth';
 import { translateKey } from '~/service/translate-key';
+import { exportBundle, bundleFiles } from '~/service/bundle';
 import {
   addUserToProject,
   deleteTranslation,
@@ -414,6 +415,26 @@ export function buildServer(grant: Grant, deps: { fetch?: typeof fetch } = {}) {
     );
 
     server.registerTool(
+      'export_bundle',
+      {
+        title: 'Export the translation bundle',
+        description:
+          'The precompiled bundle to ship with the app, as files to write under an `i18n-keyless/` directory next to the source: `manifest.json` plus one `<namespace>/<lang>.json` per dictionary. Write every file verbatim, then pass the manifest and a loader to the SDK `bundle` option (see the "Ship translations in the bundle" guide). Re-run it before a release to refresh the files.',
+        inputSchema: {
+          namespaces: z.array(z.string().min(1)).optional().describe('Default: every namespace of the project'),
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async ({ namespaces }) => {
+        const project = await loadProject(grant.apiKey);
+        if (!project) return fail('Project not found');
+        const result = await exportBundle(project, DIALECT, namespaces);
+        if (!result.ok) return fail(result.error);
+        return json({ directory: 'i18n-keyless', files: bundleFiles(result.bundle) });
+      },
+    );
+
+    server.registerTool(
       'get_translation',
       {
         title: 'Get translation',
@@ -778,6 +799,12 @@ const PUBLIC_TOOLS = [
     name: 'get_translation',
     scope: 'i18n:read',
     description: 'One row, addressed by its source text (plus context and namespace).',
+  },
+  {
+    name: 'export_bundle',
+    scope: 'i18n:read',
+    description:
+      'The precompiled translation bundle to ship with the app: manifest.json plus one <namespace>/<lang>.json per dictionary.',
   },
   {
     name: 'translate',

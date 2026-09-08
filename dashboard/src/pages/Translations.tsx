@@ -38,6 +38,8 @@ type ReviewFilter = 'all' | 'unreviewed' | 'reviewed';
 type SortOrder = 'az' | 'za' | 'newest' | 'oldest';
 type SortState = { column: string; order: SortOrder };
 const NAMESPACE_COLUMN = 'namespace';
+/** The leading actions column, which is markup rather than a table column (`w-12`). */
+const ACTIONS_COLUMN_WIDTH = 48;
 const languageColumn = (code: string) => `language-${code}`;
 
 /**
@@ -854,7 +856,9 @@ const TableRow = React.memo(
           </button>
         </td>
         {row.getVisibleCells().map((cell) => (
-          <td key={cell.id} style={{ width: cell.column.getSize() }} className="px-4 py-2">
+          // No width here: `table-fixed` takes the column widths from the header row, and a
+          // memoised row would hold a stale one after a resize.
+          <td key={cell.id} className="px-4 py-2">
             {flexRender(cell.column.columnDef.cell, cell.getContext())}
           </td>
         ))}
@@ -1517,11 +1521,15 @@ export default function Translations() {
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
-    // A column keeps the width the user drags it to. `onChange` redraws while dragging;
-    // the table is a plain `<table>`, so the width lands on the `<th>` and the row cells
-    // follow through `table-fixed`.
-    columnResizeMode: 'onChange',
+    // A column keeps the width the user drags it to. The width lands on the `<th>` and the
+    // row cells follow through `table-fixed`.
+    //
+    // `onEnd`, not `onChange`: a page holds up to 1000 rows, and redrawing every one of them
+    // on every mousemove locks the tab. The handle itself follows the pointer instead (see
+    // its `translateX`), and the table re-lays out once, on release.
+    columnResizeMode: 'onEnd',
     enableColumnResizing: true,
+    defaultColumn: { minSize: 80 },
     initialState: {
       pagination: {
         pageSize: 1000,
@@ -1699,63 +1707,68 @@ export default function Translations() {
     <div className="flex basis-full flex-col overflow-hidden">
       <div className="w-full pt-8">
         <div className="mb-6 flex items-start justify-between gap-4 px-8">
-          <div className="flex flex-col items-start justify-start gap-4 md:flex-row md:flex-wrap">
-            <Button
-              onClick={() => setShowAddTranslationForm(true)}
-              type="button"
-              className="special-shadow bg-neo-pink hover:bg-neo-pink/90 focus:ring-neo-pink rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-              disabled={showAddTranslationForm}
-            >
-              + New translation
-            </Button>
-            <Button
-              onClick={() => setShowMissingOnly(!showMissingOnly)}
-              type="button"
-              className="special-shadow focus:ring-neo-bg-neo-yellow bg-neo-yellow hover:bg-neo-yellow/90 -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:opacity-50"
-            >
-              {showMissingOnly ? 'Show all translations' : 'Missing translations'}
-            </Button>
-            <Button
-              onClick={() => {
-                setReviewIndex(0);
-                setReviewMode(!reviewMode);
-              }}
-              type="button"
-              className="special-shadow bg-neo-green hover:bg-neo-green/90 focus:ring-neo-green -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-            >
-              {reviewMode ? 'Back to the table' : 'Review one by one'}
-            </Button>
-            <Button
-              onClick={() => setShowTeamManagementModal(true)}
-              type="button"
-              className="special-shadow bg-neo-blue hover:bg-neo-blue/90 focus:ring-neo-blue rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-              disabled={showTeamManagementModal}
-            >
-              Manage Team
-            </Button>
-            <Button
-              onClick={() => setShowLanguagesModal(true)}
-              type="button"
-              className="special-shadow bg-neo-green hover:bg-neo-green/90 focus:ring-neo-green -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-              disabled={showLanguagesModal}
-            >
-              Languages
-            </Button>
-            <Button
-              onClick={handleExportJson}
-              type="button"
-              className="special-shadow bg-neo-yellow hover:bg-neo-yellow/90 focus:ring-neo-yellow -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-            >
-              Export JSON
-            </Button>
-            {/* <Button
-              onClick={() => setShowTeamManagementModal(true)}
-              type="button"
-              className="special-shadow focus:ring-neo-bg-neo-green bg-neo-green hover:bg-neo-green/90 -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:opacity-50"
-              disabled={showTeamManagementModal}
-            >
-              Used in the last 30 days
-            </Button> */}
+          {/*
+            Three groups, and the gap between them is wider than the gap inside them, so the
+            row reads as "the languages of the project", "what to do with the strings", and
+            "who may touch them" rather than as one queue of six buttons.
+          */}
+          <div className="flex flex-col items-start justify-start gap-6 md:flex-row md:flex-wrap">
+            <div className="flex flex-col items-start gap-4 md:flex-row md:flex-wrap">
+              <Button
+                onClick={() => setShowLanguagesModal(true)}
+                type="button"
+                className="special-shadow bg-neo-green hover:bg-neo-green/90 focus:ring-neo-green -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+                disabled={showLanguagesModal}
+              >
+                Languages
+              </Button>
+            </div>
+
+            <div className="flex flex-col items-start gap-4 md:flex-row md:flex-wrap">
+              <Button
+                onClick={() => setShowAddTranslationForm(true)}
+                type="button"
+                className="special-shadow bg-neo-pink hover:bg-neo-pink/90 focus:ring-neo-pink rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+                disabled={showAddTranslationForm}
+              >
+                + New translation
+              </Button>
+              <Button
+                onClick={() => setShowMissingOnly(!showMissingOnly)}
+                type="button"
+                className="special-shadow focus:ring-neo-bg-neo-yellow bg-neo-yellow hover:bg-neo-yellow/90 -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:opacity-50"
+              >
+                {showMissingOnly ? 'Show all translations' : 'Missing translations'}
+              </Button>
+              <Button
+                onClick={() => {
+                  setReviewIndex(0);
+                  setReviewMode(!reviewMode);
+                }}
+                type="button"
+                className="special-shadow bg-neo-green hover:bg-neo-green/90 focus:ring-neo-green -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+              >
+                {reviewMode ? 'Back to the table' : 'Review one by one'}
+              </Button>
+              <Button
+                onClick={handleExportJson}
+                type="button"
+                className="special-shadow bg-neo-yellow hover:bg-neo-yellow/90 focus:ring-neo-yellow -rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+              >
+                Export JSON
+              </Button>
+            </div>
+
+            <div className="flex flex-col items-start gap-4 md:flex-row md:flex-wrap">
+              <Button
+                onClick={() => setShowTeamManagementModal(true)}
+                type="button"
+                className="special-shadow bg-neo-blue hover:bg-neo-blue/90 focus:ring-neo-blue rotate-1 transform px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+                disabled={showTeamManagementModal}
+              >
+                Manage Team
+              </Button>
+            </div>
           </div>
           <p className="shrink-0 text-sm text-gray-600">
             {translations.length} translations
@@ -1832,7 +1845,15 @@ export default function Translations() {
       ) : (
         <div className="flex-1 overflow-y-auto pb-8">
           <div className="flex-1 overflow-x-auto px-8 pr-12">
-            <table className="w-max table-fixed border border-gray-200 bg-white">
+            {/*
+              The width is the sum of the columns, never `max-content`. Under `table-fixed` a
+              table wider than its columns hands the slack out among them, so a column
+              dragged narrower sprang straight back to fill the row and looked unresizable.
+            */}
+            <table
+              className="table-fixed border border-gray-200 bg-white"
+              style={{ width: table.getTotalSize() + ACTIONS_COLUMN_WIDTH }}
+            >
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr key={headerGroup.id}>
@@ -1850,6 +1871,11 @@ export default function Translations() {
                             aria-label={`Resize column`}
                             onMouseDown={header.getResizeHandler()}
                             onTouchStart={header.getResizeHandler()}
+                            style={{
+                              transform: header.column.getIsResizing()
+                                ? `translateX(${table.getState().columnSizingInfo.deltaOffset ?? 0}px)`
+                                : undefined,
+                            }}
                             className={`absolute top-0 right-0 h-full w-1.5 cursor-col-resize touch-none select-none hover:bg-blue-400/60 ${
                               header.column.getIsResizing() ? 'bg-blue-500' : 'bg-transparent'
                             }`}

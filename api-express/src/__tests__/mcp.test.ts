@@ -105,6 +105,7 @@ async function callTool(token: string, name: string, args: Record<string, unknow
 }
 
 const READ_TOOLS = [
+  'export_bundle',
   'get_project',
   'get_started',
   'get_translation',
@@ -280,6 +281,21 @@ describe('read tools', () => {
     expect(json.translations.map((t: any) => t.fr)).toEqual(['Bonjour']);
     const byLang = await callTool(token, 'list_translations', { missingOnly: true, language: 'en' });
     expect(byLang.json.translations).toHaveLength(0);
+  });
+
+  it('export_bundle returns the files a build commits, in v3 shape', async () => {
+    const { token, key } = await project();
+    await createFrenchRow(key.key, { fr: 'Panier', en: 'Cart', es: 'Cesta', namespace: 'checkout' });
+    const { json } = await callTool(token, 'export_bundle');
+    expect(json.directory).toBe('i18n-keyless');
+    expect(Object.keys(json.files).sort()).toEqual(
+      ['manifest.json', 'default/en.json', 'default/es.json', 'default/fr.json', 'checkout/en.json', 'checkout/es.json', 'checkout/fr.json'].sort(),
+    );
+    expect(json.files['default/en.json']).toEqual({ Bonjour: 'Hello' });
+    expect(json.files['manifest.json'].namespaces.checkout.languages).toEqual(['en', 'es', 'fr']);
+
+    const only = await callTool(token, 'export_bundle', { namespaces: ['checkout'] });
+    expect(Object.keys(only.json.files)).not.toContain('default/en.json');
   });
 
   it('get_translation finds a row by its source text', async () => {

@@ -48,7 +48,7 @@
     "express-rate-limit": "^7.5.0",
     "gpt-tokenizer": "^2.9.0",
     "helmet": "^7.1.0",
-    "i18n-keyless-core": "^3.5.0",
+    "i18n-keyless-core": "^3.8.0",
     "isbot": "^4.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",

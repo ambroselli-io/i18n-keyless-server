@@ -516,22 +516,80 @@ describe('The index strip', () => {
 });
 
 describe('Resizing a column', () => {
+  const widthOf = (element: HTMLElement) => {
+    const width = parseInt(element.style.width, 10);
+    // Guarded, because `expect(NaN).toBe(NaN)` passes: an element with no width at all
+    // would otherwise satisfy every comparison below.
+    expect(Number.isFinite(width)).toBe(true);
+    return width;
+  };
+
+  const drag = (handle: HTMLElement, by: number) => {
+    fireEvent.mouseDown(handle, { clientX: 0 });
+    fireEvent.mouseMove(document, { clientX: by });
+    fireEvent.mouseUp(document, { clientX: by });
+  };
+
+  const frenchHeader = async () => (await screen.findByText('French')).closest('th')!;
+
   it('keeps the width the reader drags the handle to', async () => {
     mockRoute('GET', '/project/translations', oneRow());
 
     await showTranslations();
     await findVisibleText('Bonjour');
 
-    const header = (await screen.findByText('French')).closest('th')!;
-    const before = header.style.width;
-    const handle = within(header).getByRole('separator');
+    const header = await frenchHeader();
+    const before = widthOf(header);
 
-    fireEvent.mouseDown(handle, { clientX: 0 });
-    fireEvent.mouseMove(document, { clientX: 120 });
-    fireEvent.mouseUp(document, { clientX: 120 });
+    drag(within(header).getByRole('separator'), 120);
 
-    await waitFor(() => expect(header.style.width).not.toBe(before));
-    expect(parseInt(header.style.width, 10)).toBe(parseInt(before, 10) + 120);
+    await waitFor(() => expect(widthOf(header)).toBe(before + 120));
+  });
+
+  it('sizes the table to the sum of its columns, not to its content', async () => {
+    // The regression this guards: the table was `w-max`, so it was as wide as the longest
+    // sentence in it. Under `table-fixed` a table wider than its columns hands the slack
+    // out among them, which sprang a narrowed column straight back to full width and made
+    // the handle look broken.
+    mockRoute('GET', '/project/translations', oneRow());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    const table = (await frenchHeader()).closest('table')!;
+    // The first header is the actions column: markup, not a table column, and 48px wide.
+    const columns = Array.from(table.querySelectorAll('thead th')).slice(1) as HTMLElement[];
+    const total = columns.reduce((sum, column) => sum + widthOf(column), 0);
+
+    expect(widthOf(table)).toBe(total + 48);
+  });
+
+  it('narrows the table with the column', async () => {
+    mockRoute('GET', '/project/translations', oneRow());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    const header = await frenchHeader();
+    const table = header.closest('table')! as HTMLElement;
+    const before = { column: widthOf(header), table: widthOf(table) };
+
+    drag(within(header).getByRole('separator'), -100);
+
+    await waitFor(() => expect(widthOf(header)).toBe(before.column - 100));
+    expect(widthOf(table)).toBe(before.table - 100);
+  });
+
+  it('will not let a column collapse past its floor', async () => {
+    mockRoute('GET', '/project/translations', oneRow());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    const header = await frenchHeader();
+    drag(within(header).getByRole('separator'), -5000);
+
+    await waitFor(() => expect(widthOf(header)).toBe(80));
   });
 });
 
