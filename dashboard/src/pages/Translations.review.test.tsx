@@ -1,15 +1,21 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Translations from '@app/pages/Translations';
 import { renderRoute } from '@app/__tests__/helpers/render';
 import { mockRoute, requestsFor } from '@app/__tests__/helpers/http';
 import { aProject, aTranslation, translationsPayload } from '@app/__tests__/helpers/fixtures';
-import { expectNoVisibleText, expectVisibleText, findVisibleText, visibleText } from '@app/__tests__/helpers/queries';
+import {
+  expectNoVisibleText,
+  expectVisibleText,
+  findVisibleText,
+  visibleText,
+} from '@app/__tests__/helpers/queries';
 
 /**
- * The human-review flow: the per-cell checkbox, the "To review"/"Reviewed" filter, the
- * newest/oldest sort, the header progress line, and the one-by-one review panel.
+ * The human-review flow: the per-cell checkbox, the per-column "To review"/"Reviewed"
+ * filter, the per-column sort, the index strip, the header progress line, and the
+ * one-by-one review panel.
  *
  * The read-only view is covered in Translations.test.tsx and the other write paths in
  * Translations.interactions.test.tsx; this file is only the review surface.
@@ -29,9 +35,7 @@ async function showTranslations(key = KEY) {
 
 function oneRow(overrides = {}) {
   return translationsPayload({
-    translations: [
-      aTranslation({ id: 1, fr: 'Bonjour', en: 'Hello', reviewed_languages: '', ...overrides }),
-    ],
+    translations: [aTranslation({ id: 1, fr: 'Bonjour', en: 'Hello', reviewed_languages: '', ...overrides })],
     primaryLanguage: 'fr',
     supportedLanguages: ['fr', 'en'],
     apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
@@ -210,7 +214,7 @@ describe('Filtering by review status', () => {
 
     await showTranslations();
     await findVisibleText('Bonjour');
-    await user.selectOptions(screen.getByLabelText('Filter by review'), 'unreviewed');
+    await user.selectOptions(screen.getByLabelText('Filter English by review'), 'unreviewed');
 
     expect(visibleText('Au revoir')).toBeInTheDocument();
     await expectNoVisibleText('Bonjour');
@@ -224,7 +228,7 @@ describe('Filtering by review status', () => {
 
     await showTranslations();
     await findVisibleText('Bonjour');
-    await user.selectOptions(screen.getByLabelText('Filter by review'), 'reviewed');
+    await user.selectOptions(screen.getByLabelText('Filter English by review'), 'reviewed');
 
     expect(visibleText('Bonjour')).toBeInTheDocument();
     await expectNoVisibleText('Au revoir');
@@ -251,7 +255,7 @@ describe('Sorting the table', () => {
 
     const rendered = await showTranslations();
     await findVisibleText('Ancien');
-    await user.selectOptions(screen.getByLabelText('Sort'), 'newest');
+    await user.selectOptions(screen.getByLabelText('Sort by French'), 'newest');
 
     await waitFor(() => {
       const ids = Array.from(rendered.container.querySelectorAll('tbody tr')).map((tr) => tr.id);
@@ -277,12 +281,257 @@ describe('Sorting the table', () => {
 
     const rendered = await showTranslations();
     await findVisibleText('Ancien');
-    await user.selectOptions(screen.getByLabelText('Sort'), 'oldest');
+    await user.selectOptions(screen.getByLabelText('Sort by French'), 'oldest');
 
     await waitFor(() => {
       const ids = Array.from(rendered.container.querySelectorAll('tbody tr')).map((tr) => tr.id);
       expect(ids).toEqual(['translation-1', 'translation-2']);
     });
+  });
+});
+
+describe('Sorting from a column header', () => {
+  const unsortedRows = () =>
+    translationsPayload({
+      translations: [
+        aTranslation({ id: 1, fr: 'Bonjour', en: 'Zebra' }),
+        aTranslation({ id: 2, fr: 'Zebre', en: 'Apple' }),
+      ],
+      primaryLanguage: 'fr',
+      supportedLanguages: ['fr', 'en'],
+      apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+    });
+
+  const rowIds = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('tbody tr')).map((tr) => tr.id);
+
+  it('reads A to Z on the primary column by default', async () => {
+    mockRoute(
+      'GET',
+      '/project/translations',
+      translationsPayload({
+        translations: [
+          aTranslation({ id: 1, fr: 'Zebre', en: 'Zebra' }),
+          aTranslation({ id: 2, fr: 'Bonjour', en: 'Hello' }),
+        ],
+        primaryLanguage: 'fr',
+        supportedLanguages: ['fr', 'en'],
+        apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+      }),
+    );
+
+    const rendered = await showTranslations();
+    await findVisibleText('Bonjour');
+
+    expect(rowIds(rendered.container)).toEqual(['translation-2', 'translation-1']);
+  });
+
+  it('sorts on the column the reader picks, not on the primary one', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', unsortedRows());
+
+    const rendered = await showTranslations();
+    await findVisibleText('Bonjour');
+    await user.selectOptions(screen.getByLabelText('Sort by English'), 'az');
+
+    await waitFor(() => expect(rowIds(rendered.container)).toEqual(['translation-2', 'translation-1']));
+  });
+
+  it('reverses that column on Z to A', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', unsortedRows());
+
+    const rendered = await showTranslations();
+    await findVisibleText('Bonjour');
+    await user.selectOptions(screen.getByLabelText('Sort by English'), 'za');
+
+    await waitFor(() => expect(rowIds(rendered.container)).toEqual(['translation-1', 'translation-2']));
+  });
+
+  it('leaves the other columns neutral, because only one column sorts at a time', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', unsortedRows());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+    expect(screen.getByLabelText('Sort by French')).toHaveValue('az');
+
+    await user.selectOptions(screen.getByLabelText('Sort by English'), 'az');
+
+    expect(screen.getByLabelText('Sort by English')).toHaveValue('az');
+    expect(screen.getByLabelText('Sort by French')).toHaveValue('');
+  });
+
+  it('sorts by namespace from the namespace header', async () => {
+    const user = userEvent.setup();
+    mockRoute(
+      'GET',
+      '/project/translations',
+      translationsPayload({
+        translations: [
+          aTranslation({ id: 1, fr: 'Bonjour', en: 'Hello', namespace: 'zebra' }),
+          aTranslation({ id: 2, fr: 'Zebre', en: 'Zebra', namespace: 'alpha' }),
+        ],
+        primaryLanguage: 'fr',
+        supportedLanguages: ['fr', 'en'],
+        apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+      }),
+    );
+
+    const rendered = await showTranslations();
+    await findVisibleText('Bonjour');
+    await user.selectOptions(screen.getByLabelText('Sort by Namespace'), 'az');
+
+    await waitFor(() => expect(rowIds(rendered.container)).toEqual(['translation-2', 'translation-1']));
+  });
+});
+
+describe('Filtering one language by review', () => {
+  const twoLanguages = () =>
+    translationsPayload({
+      translations: [
+        aTranslation({ id: 1, fr: 'Bonjour', en: 'Hello', de: 'Hallo', reviewed_languages: 'en' }),
+        aTranslation({ id: 2, fr: 'Merci', en: 'Thanks', de: 'Danke', reviewed_languages: 'de' }),
+      ],
+      primaryLanguage: 'fr',
+      supportedLanguages: ['fr', 'en', 'de'],
+      apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+    });
+
+  it('reads that column\u2019s own cell, so two columns disagree about the same row', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', twoLanguages());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    await user.selectOptions(screen.getByLabelText('Filter English by review'), 'reviewed');
+    expect(visibleText('Bonjour')).toBeInTheDocument();
+    await expectNoVisibleText('Merci');
+
+    await user.selectOptions(screen.getByLabelText('Filter English by review'), 'all');
+    await user.selectOptions(screen.getByLabelText('Filter German by review'), 'reviewed');
+    expect(visibleText('Merci')).toBeInTheDocument();
+    await expectNoVisibleText('Bonjour');
+  });
+
+  it('combines the columns, keeping only the rows every filter accepts', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', twoLanguages());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    await user.selectOptions(screen.getByLabelText('Filter English by review'), 'reviewed');
+    await user.selectOptions(screen.getByLabelText('Filter German by review'), 'reviewed');
+
+    await expectNoVisibleText('Bonjour');
+    await expectNoVisibleText('Merci');
+  });
+
+  it('is not offered on the primary column, which nobody reviews', async () => {
+    mockRoute('GET', '/project/translations', twoLanguages());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    expect(screen.queryByLabelText('Filter French by review')).not.toBeInTheDocument();
+  });
+});
+
+describe('The index strip', () => {
+  // Local noon, so the day is the same one whatever timezone the suite runs in.
+  const atLocalNoon = (year: number, month: number, day: number) =>
+    new Date(year, month - 1, day, 12).toISOString();
+
+  const datedRows = () =>
+    translationsPayload({
+      translations: [
+        aTranslation({ id: 1, fr: 'Bonjour', en: 'Hello', created_at: atLocalNoon(2020, 1, 2) }),
+        aTranslation({ id: 2, fr: 'Zebre', en: 'Zebra', created_at: atLocalNoon(2025, 6, 15) }),
+      ],
+      primaryLanguage: 'fr',
+      supportedLanguages: ['fr', 'en'],
+      apiKeyInfos: aProject({ app_name: 'Alpha', key: KEY, email: OWNER }),
+    });
+
+  it('shows letters while the table is alphabetical', async () => {
+    mockRoute('GET', '/project/translations', datedRows());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    const strip = screen.getByTestId('index-strip');
+    expect(within(strip).getByRole('button', { name: 'Scroll to letter A' })).toBeInTheDocument();
+    expect(within(strip).getByRole('button', { name: 'Scroll to letter Z' })).toBeInTheDocument();
+  });
+
+  it('reverses the letters on Z to A', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', datedRows());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+    await user.selectOptions(screen.getByLabelText('Sort by French'), 'za');
+
+    const labels = within(screen.getByTestId('index-strip'))
+      .getAllByRole('button')
+      .map((button) => button.textContent);
+    expect(labels[0]).toBe('Z');
+    expect(labels[labels.length - 1]).toBe('A');
+  });
+
+  it('shows DD/MM instead of letters once the table is ordered by date', async () => {
+    const user = userEvent.setup();
+    mockRoute('GET', '/project/translations', datedRows());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+    await user.selectOptions(screen.getByLabelText('Sort by French'), 'newest');
+
+    const strip = screen.getByTestId('index-strip');
+    await waitFor(() =>
+      expect(
+        within(strip)
+          .getAllByRole('button')
+          .map((button) => button.textContent),
+      ).toEqual(['15/06', '02/01']),
+    );
+    expect(within(strip).queryByRole('button', { name: 'Scroll to letter A' })).not.toBeInTheDocument();
+  });
+
+  it('scrolls to the row of the date it names', async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    mockRoute('GET', '/project/translations', datedRows());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+    await user.selectOptions(screen.getByLabelText('Sort by French'), 'oldest');
+    await user.click(await screen.findByRole('button', { name: 'Scroll to date 15/06' }));
+
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+});
+
+describe('Resizing a column', () => {
+  it('keeps the width the reader drags the handle to', async () => {
+    mockRoute('GET', '/project/translations', oneRow());
+
+    await showTranslations();
+    await findVisibleText('Bonjour');
+
+    const header = (await screen.findByText('French')).closest('th')!;
+    const before = header.style.width;
+    const handle = within(header).getByRole('separator');
+
+    fireEvent.mouseDown(handle, { clientX: 0 });
+    fireEvent.mouseMove(document, { clientX: 120 });
+    fireEvent.mouseUp(document, { clientX: 120 });
+
+    await waitFor(() => expect(header.style.width).not.toBe(before));
+    expect(parseInt(header.style.width, 10)).toBe(parseInt(before, 10) + 120);
   });
 });
 
@@ -316,7 +565,7 @@ describe('Reviewing one by one', () => {
     translationsPayload({
       translations: [
         aTranslation({ id: 1, fr: 'Bonjour', en: 'Hello', de: 'Hallo', reviewed_languages: '' }),
-        aTranslation({ id: 2, fr: 'Au revoir', en: 'Goodbye', de: 'Tschüss', reviewed_languages: 'en' }),
+        aTranslation({ id: 2, fr: 'Bonsoir', en: 'Goodbye', de: 'Tschüss', reviewed_languages: 'en' }),
       ],
       primaryLanguage: 'fr',
       supportedLanguages: ['fr', 'en', 'de'],
@@ -339,7 +588,7 @@ describe('Reviewing one by one', () => {
     const panel = screen.getByTestId('review-panel');
     expect(panel).toHaveTextContent('Review 1 of 2');
     expect(panel).toHaveTextContent('Bonjour');
-    expect(screen.queryByText('Au revoir')).not.toBeInTheDocument();
+    expect(screen.queryByText('Bonsoir')).not.toBeInTheDocument();
   });
 
   it('moves to the next row on Skip, and back on Previous', async () => {
@@ -351,7 +600,7 @@ describe('Reviewing one by one', () => {
 
     await user.click(screen.getByRole('button', { name: 'Skip' }));
     expect(screen.getByTestId('review-panel')).toHaveTextContent('Review 2 of 2');
-    expect(screen.getByTestId('review-panel')).toHaveTextContent('Au revoir');
+    expect(screen.getByTestId('review-panel')).toHaveTextContent('Bonsoir');
 
     await user.click(screen.getByRole('button', { name: 'Previous' }));
     expect(screen.getByTestId('review-panel')).toHaveTextContent('Review 1 of 2');
@@ -410,7 +659,7 @@ describe('Reviewing one by one', () => {
     await waitFor(() => {
       const panel = screen.getByTestId('review-panel');
       expect(panel).toHaveTextContent('Review 1 of 1');
-      expect(panel).toHaveTextContent('Au revoir');
+      expect(panel).toHaveTextContent('Bonsoir');
     });
   });
 
@@ -452,7 +701,7 @@ describe('Reviewing one by one', () => {
     await user.click(within(panel).getByRole('button', { name: 'Back to the table' }));
 
     expect(screen.queryByTestId('review-panel')).not.toBeInTheDocument();
-    await expectVisibleText('Au revoir');
+    await expectVisibleText('Bonsoir');
     expect(screen.getByRole('button', { name: 'Review one by one' })).toBeInTheDocument();
   });
 });

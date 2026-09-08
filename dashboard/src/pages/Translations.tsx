@@ -30,7 +30,15 @@ type TranslationRow = TranslationsResponse['data']['translations'][number];
 type RowLang = keyof NonNullable<TranslationRow['languages']>;
 const cellOf = (row: TranslationRow, lang: string) => row.languages?.[lang as RowLang];
 type ReviewFilter = 'all' | 'unreviewed' | 'reviewed';
-type SortOrder = 'alpha' | 'newest' | 'oldest';
+/**
+ * The order, and the column it is read from. Sorting is a per-column control now, so the
+ * state carries both: only one column sorts at a time, and every other column's select
+ * shows the neutral placeholder.
+ */
+type SortOrder = 'az' | 'za' | 'newest' | 'oldest';
+type SortState = { column: string; order: SortOrder };
+const NAMESPACE_COLUMN = 'namespace';
+const languageColumn = (code: string) => `language-${code}`;
 
 /**
  * Human review. The API keeps, per row, the languages a person checked
@@ -60,6 +68,33 @@ function pendingLanguages(row: TranslationRow, primaryLanguage: string, supporte
 function createdAt(row: TranslationRow) {
   const time = new Date(row.created_at as unknown as string).getTime();
   return Number.isNaN(time) ? 0 : time;
+}
+
+/** The text a column shows, for sorting and for the letter index. */
+function sortValueOf(row: TranslationRow, column: string) {
+  if (column === NAMESPACE_COLUMN) return String(row.namespace || 'default');
+  return String(cellOf(row, column.replace(/^language-/, '')) || '');
+}
+
+/**
+ * One comparator for the whole table. An empty cell always sinks to the bottom, whichever
+ * direction is asked: a column sorted Z to A is still a column whose untranslated rows are
+ * the least interesting.
+ */
+function compareRows(a: TranslationRow, b: TranslationRow, sort: SortState) {
+  if (sort.order === 'newest') return createdAt(b) - createdAt(a);
+  if (sort.order === 'oldest') return createdAt(a) - createdAt(b);
+  const left = sortValueOf(a, sort.column);
+  const right = sortValueOf(b, sort.column);
+  if (!left || !right) return (left ? 0 : 1) - (right ? 0 : 1);
+  const compared = left.localeCompare(right, undefined, { sensitivity: 'base' });
+  return sort.order === 'za' ? -compared : compared;
+}
+
+/** `DD/MM`, the label the index strip shows when the table is ordered by date. */
+function dayMonth(time: number) {
+  const date = new Date(time);
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
 
 type ReviewHandlers = {
@@ -281,7 +316,10 @@ const EditableCell = React.memo(
         {forms ? (
           forms.branches.map(({ key, body }, index) => (
             <label key={key} className="flex items-center gap-2 text-sm">
-              <span className="w-16 shrink-0 text-xs text-gray-500 uppercase" title={describeBranch(forms.kind, key)}>
+              <span
+                className="w-16 shrink-0 text-xs text-gray-500 uppercase"
+                title={describeBranch(forms.kind, key)}
+              >
                 {key}
               </span>
               <input
@@ -331,20 +369,59 @@ type ColumnSearchState = {
   values: Record<string, string>;
 };
 
+/** Every header select wears the same clothes; one class so they stay in step. */
+const headerControlClass =
+  'rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs font-normal text-gray-600 focus:border-blue-500 focus:outline-hidden';
+
+/**
+ * The sort control of one column. Only one column sorts the table at a time, so a column
+ * that is not the sorting one shows the empty placeholder — picking an order there moves
+ * the sort onto it.
+ */
+const SortSelect = ({
+  columnId,
+  title,
+  sort,
+  setSort,
+}: {
+  columnId: string;
+  title: string;
+  sort: SortState;
+  setSort: (sort: SortState) => void;
+}) => (
+  <select
+    aria-label={`Sort by ${title}`}
+    className={headerControlClass}
+    value={sort.column === columnId ? sort.order : ''}
+    onChange={(e) => setSort({ column: columnId, order: e.target.value as SortOrder })}
+  >
+    <option value="" disabled>
+      Sort
+    </option>
+    <option value="az">A to Z</option>
+    <option value="za">Z to A</option>
+    <option value="newest">Newest first</option>
+    <option value="oldest">Oldest first</option>
+  </select>
+);
+
 type ColumnHeaderProps = {
   title: string;
-  onSearch: (value: string) => void;
-  isSearchVisible: boolean;
-  onSearchVisibilityChange: (visible: boolean) => void;
-  searchValue: string;
+  /** The sort and filter controls of this column, rendered under the title. */
+  controls?: React.ReactNode;
+  onSearch?: (value: string) => void;
+  isSearchVisible?: boolean;
+  onSearchVisibilityChange?: (visible: boolean) => void;
+  searchValue?: string;
 };
 
 const ColumnHeader = ({
   title,
+  controls,
   onSearch,
-  isSearchVisible,
+  isSearchVisible = false,
   onSearchVisibilityChange,
-  searchValue,
+  searchValue = '',
 }: ColumnHeaderProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -356,16 +433,20 @@ const ColumnHeader = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="font-medium">{title}</span>
-        <button
-          onClick={() => onSearchVisibilityChange(!isSearchVisible)}
-          className="rounded p-1 hover:bg-gray-100"
-        >
-          <MagnifyingGlassIcon className="size-4 text-gray-500" />
-        </button>
+        {!!onSearch && (
+          <button
+            onClick={() => onSearchVisibilityChange?.(!isSearchVisible)}
+            className="rounded p-1 hover:bg-gray-100"
+            title={`Search ${title}`}
+          >
+            <MagnifyingGlassIcon className="size-4 text-gray-500" />
+          </button>
+        )}
       </div>
-      {isSearchVisible && (
+      {!!controls && <div className="flex flex-wrap items-center gap-1">{controls}</div>}
+      {isSearchVisible && !!onSearch && (
         <input
           ref={inputRef}
           type="text"
@@ -390,6 +471,16 @@ const ColumnHeader = ({
 interface TranslationsTableMeta {
   columnSearch: ColumnSearchState;
   setColumnSearch: React.Dispatch<React.SetStateAction<ColumnSearchState>>;
+  /** The single sorting column and its order. */
+  sort: SortState;
+  setSort: (sort: SortState) => void;
+  /** The namespace filter, which lives in the namespace column's header. */
+  namespaces: string[];
+  namespaceFilter: string;
+  setNamespaceFilter: (namespace: string) => void;
+  /** One review filter per translated language, keyed by language code. */
+  reviewFilters: Record<string, ReviewFilter>;
+  setReviewFilter: (language: string, filter: ReviewFilter) => void;
 }
 
 const columns = (
@@ -438,7 +529,36 @@ const columns = (
 
   return [
     columnHelper.accessor('namespace', {
-      header: () => <span className="font-medium">Namespace</span>,
+      id: NAMESPACE_COLUMN,
+      header: ({ table }) => {
+        const { sort, setSort, namespaces, namespaceFilter, setNamespaceFilter } = table.options
+          .meta as TranslationsTableMeta;
+        return (
+          <ColumnHeader
+            title="Namespace"
+            controls={
+              <>
+                <SortSelect columnId={NAMESPACE_COLUMN} title="Namespace" sort={sort} setSort={setSort} />
+                {namespaces.length > 1 && (
+                  <select
+                    aria-label="Filter by namespace"
+                    className={headerControlClass}
+                    value={namespaceFilter}
+                    onChange={(e) => setNamespaceFilter(e.target.value)}
+                  >
+                    <option value="">All namespaces</option>
+                    {namespaces.map((namespace) => (
+                      <option key={namespace} value={namespace}>
+                        {namespace}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            }
+          />
+        );
+      },
       cell: (info) => (
         <span className="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
           {String(info.getValue() || 'default')}
@@ -451,10 +571,19 @@ const columns = (
     columnHelper.accessor((row) => row.languages?.[primaryLanguage], {
       id: `language-${primaryLanguage}`,
       header: ({ column, table }) => {
-        const { columnSearch, setColumnSearch } = table.options.meta as TranslationsTableMeta;
+        const { columnSearch, setColumnSearch, sort, setSort } = table.options.meta as TranslationsTableMeta;
+        const title = languageMap[primaryLanguage] || primaryLanguage;
         return (
           <ColumnHeader
-            title={languageMap[primaryLanguage] || primaryLanguage}
+            title={title}
+            controls={
+              <SortSelect
+                columnId={languageColumn(primaryLanguage)}
+                title={title}
+                sort={sort}
+                setSort={setSort}
+              />
+            }
             onSearch={(value) => {
               column.setFilterValue(value);
               setColumnSearch((prev) => ({
@@ -534,10 +663,27 @@ const columns = (
       columnHelper.accessor((row) => row.languages?.[code], {
         id: `language-${code}`,
         header: ({ column, table }) => {
-          const { columnSearch, setColumnSearch } = table.options.meta as TranslationsTableMeta;
+          const { columnSearch, setColumnSearch, sort, setSort, reviewFilters, setReviewFilter } = table
+            .options.meta as TranslationsTableMeta;
+          const title = languageMap[code] || code;
           return (
             <ColumnHeader
-              title={languageMap[code] || code}
+              title={title}
+              controls={
+                <>
+                  <SortSelect columnId={languageColumn(code)} title={title} sort={sort} setSort={setSort} />
+                  <select
+                    aria-label={`Filter ${title} by review`}
+                    className={headerControlClass}
+                    value={reviewFilters[code] || 'all'}
+                    onChange={(e) => setReviewFilter(code, e.target.value as ReviewFilter)}
+                  >
+                    <option value="all">Reviewed or not</option>
+                    <option value="unreviewed">To review</option>
+                    <option value="reviewed">Reviewed</option>
+                  </select>
+                </>
+              }
               onSearch={(value) => {
                 column.setFilterValue(value);
                 setColumnSearch((prev) => ({
@@ -581,23 +727,58 @@ const columns = (
   ];
 };
 
-const AlphabetNav = ({ onLetterClick }: { onLetterClick: (letter: string) => void }) => {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+/** The most entries the strip shows before it starts sampling; roughly the alphabet. */
+const INDEX_MAX_ENTRIES = 26;
+
+type IndexEntry = { label: string; ariaLabel: string; onClick: () => void };
+
+/**
+ * The index strip, the iOS contact list one: a thin column of labels pinned to the right
+ * edge of the table, each one jumping to the first row it names. The labels follow the
+ * order the table is in — the letters of the sorting column when it reads A to Z, and
+ * `DD/MM` dates when it reads newest or oldest first, because letters index nothing there.
+ */
+const IndexStrip = ({ entries }: { entries: IndexEntry[] }) => {
+  if (entries.length === 0) return null;
   return (
-    <div className="flex flex-wrap justify-start gap-1">
-      {alphabet.map((letter) => (
+    <nav
+      aria-label="Jump to a row"
+      data-testid="index-strip"
+      className="fixed top-1/2 right-0.5 z-30 flex max-h-[80vh] -translate-y-1/2 flex-col items-center gap-px rounded-full bg-white/80 px-0.5 py-1.5 shadow-xs backdrop-blur-xs select-none"
+    >
+      {entries.map((entry) => (
         <button
-          key={letter}
-          onClick={() => onLetterClick(letter)}
-          className="rounded bg-gray-100 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-200 focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 focus:outline-hidden"
-          aria-label={`Scroll to letter ${letter}`}
+          key={entry.label}
+          onClick={entry.onClick}
+          aria-label={entry.ariaLabel}
+          className="rounded px-1 text-[10px] leading-[1.15] font-semibold tracking-tight text-gray-500 tabular-nums hover:text-blue-600 focus:text-blue-600 focus:outline-hidden"
         >
-          {letter}
+          {entry.label}
         </button>
       ))}
-    </div>
+    </nav>
   );
 };
+
+/**
+ * The `DD/MM` entries of a date-ordered table: the first row of each day, in the order the
+ * table shows them, thinned out evenly once there are more days than the strip can hold.
+ */
+function dateIndexEntries(rows: TranslationRow[]) {
+  const seen = new Set<string>();
+  const days: { label: string; id: number }[] = [];
+  for (const row of rows) {
+    const time = createdAt(row);
+    if (!time) continue;
+    const label = dayMonth(time);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    days.push({ label, id: row.id });
+  }
+  if (days.length <= INDEX_MAX_ENTRIES) return days;
+  const step = (days.length - 1) / (INDEX_MAX_ENTRIES - 1);
+  return Array.from({ length: INDEX_MAX_ENTRIES }, (_, i) => days[Math.round(i * step)]);
+}
 
 const ContextMenu = React.forwardRef<
   HTMLDivElement,
@@ -673,7 +854,7 @@ const TableRow = React.memo(
           </button>
         </td>
         {row.getVisibleCells().map((cell) => (
-          <td key={cell.id} className="w-96 px-4 py-2">
+          <td key={cell.id} style={{ width: cell.column.getSize() }} className="px-4 py-2">
             {flexRender(cell.column.columnDef.cell, cell.getContext())}
           </td>
         ))}
@@ -1180,8 +1361,10 @@ export default function Translations() {
   const [error, setError] = useState<string | null>(null);
   const [showMissingOnly, setShowMissingOnly] = useState(false);
   const [namespaceFilter, setNamespaceFilter] = useState<string>('');
-  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
-  const [sortOrder, setSortOrder] = useState<SortOrder>('alpha');
+  // One review filter per language column, keyed by language code; a language absent from
+  // the map filters nothing.
+  const [reviewFilters, setReviewFilters] = useState<Record<string, ReviewFilter>>({});
+  const [sort, setSort] = useState<SortState>({ column: '', order: 'az' });
   const [reviewMode, setReviewMode] = useState(false);
   const [reviewIndex, setReviewIndex] = useState(0);
   // A refused review mark is a line under the toolbar, not the full-screen error: the table
@@ -1208,16 +1391,22 @@ export default function Translations() {
     return Array.from(set).sort();
   }, [translations]);
 
+  // The sort defaults to the primary language column, which is also the order the API
+  // returns; it is only known once the project has loaded, hence the fallback here rather
+  // than an initial state.
+  const activeSort = React.useMemo<SortState>(
+    () => (sort.column ? sort : { column: languageColumn(primaryLanguage), order: 'az' }),
+    [sort, primaryLanguage],
+  );
+
   // The namespace and the order, shared by the table and the review queue.
   const orderedTranslations = React.useMemo(() => {
     let rows = translations;
     if (namespaceFilter) {
       rows = rows.filter((translation) => String(translation.namespace || 'default') === namespaceFilter);
     }
-    if (sortOrder === 'newest') rows = [...rows].sort((a, b) => createdAt(b) - createdAt(a));
-    if (sortOrder === 'oldest') rows = [...rows].sort((a, b) => createdAt(a) - createdAt(b));
-    return rows;
-  }, [translations, namespaceFilter, sortOrder]);
+    return [...rows].sort((a, b) => compareRows(a, b, activeSort));
+  }, [translations, namespaceFilter, activeSort]);
 
   const filteredTranslations = React.useMemo(() => {
     let rows = orderedTranslations;
@@ -1226,18 +1415,18 @@ export default function Translations() {
         supportedLanguages.some((lang) => !translation[lang as keyof typeof translation]),
       );
     }
-    if (reviewFilter === 'unreviewed') {
-      rows = rows.filter((row) => pendingLanguages(row, primaryLanguage, supportedLanguages).length > 0);
-    }
-    if (reviewFilter === 'reviewed') {
-      rows = rows.filter(
-        (row) =>
-          reviewableLanguages(row, primaryLanguage, supportedLanguages).length > 0 &&
-          pendingLanguages(row, primaryLanguage, supportedLanguages).length === 0,
-      );
+    // Each language column filters on its own cell: a row survives every filter that is on.
+    // An untranslated cell has nothing to review, so it belongs to neither side.
+    for (const [language, filter] of Object.entries(reviewFilters)) {
+      if (filter === 'all') continue;
+      rows = rows.filter((row) => {
+        if (!cellOf(row, language)) return false;
+        const reviewed = reviewedLanguages(row).has(language);
+        return filter === 'reviewed' ? reviewed : !reviewed;
+      });
     }
     return rows;
-  }, [orderedTranslations, primaryLanguage, supportedLanguages, showMissingOnly, reviewFilter]);
+  }, [orderedTranslations, supportedLanguages, showMissingOnly, reviewFilters]);
 
   const reviewQueue = React.useMemo(
     () =>
@@ -1304,13 +1493,32 @@ export default function Translations() {
     [primaryLanguage, supportedLanguages, key, reviewHandlers],
   );
 
+  const setReviewFilter = useCallback((language: string, filter: ReviewFilter) => {
+    setReviewFilters((prev) => ({ ...prev, [language]: filter }));
+  }, []);
+
   const table = useReactTable({
     data: filteredTranslations,
     columns: tableColumns,
-    meta: { columnSearch, setColumnSearch } satisfies TranslationsTableMeta,
+    meta: {
+      columnSearch,
+      setColumnSearch,
+      sort: activeSort,
+      setSort,
+      namespaces: availableNamespaces,
+      namespaceFilter,
+      setNamespaceFilter,
+      reviewFilters,
+      setReviewFilter,
+    } satisfies TranslationsTableMeta,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
+    // A column keeps the width the user drags it to. `onChange` redraws while dragging;
+    // the table is a plain `<table>`, so the width lands on the `<th>` and the row cells
+    // follow through `table-fixed`.
+    columnResizeMode: 'onChange',
+    enableColumnResizing: true,
     initialState: {
       pagination: {
         pageSize: 1000,
@@ -1407,49 +1615,66 @@ export default function Translations() {
     }
   }, [pageIndex, scrollToId, filteredTranslations]);
 
+  /** Bring the row at `index` of the current list into view, changing page if it is not on this one. */
+  const jumpToIndex = (targetItemIndex: number) => {
+    const targetItem = filteredTranslations[targetItemIndex];
+    if (!targetItem || targetItem.id === undefined) return;
+    const { pageSize, pageIndex: currentPageIndex } = table.getState().pagination;
+    const targetPageIndex = Math.floor(targetItemIndex / pageSize);
+
+    if (targetPageIndex === currentPageIndex) {
+      const rowElement = document.getElementById(`translation-${targetItem.id}`);
+      if (rowElement) {
+        rowElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        console.warn(`Row 'translation-${targetItem.id}' not found in DOM even if on current page.`);
+        alert(`Could not scroll to item. It might not be visible.`);
+      }
+    } else {
+      setScrollToId(targetItem.id);
+      table.setPageIndex(targetPageIndex);
+    }
+  };
+
   const handleLetterClick = (letter: string) => {
     if (!primaryLanguage || filteredTranslations.length === 0) {
       alert('Translations are not loaded yet or primary language is not set.');
       return;
     }
 
-    let targetItem: TranslationItem | undefined;
-    let targetItemIndex = -1;
+    // The letters index the column the table is sorted by, not always the primary one.
+    const targetItemIndex = filteredTranslations.findIndex((item) =>
+      sortValueOf(item, activeSort.column).toUpperCase().startsWith(letter.toUpperCase()),
+    );
 
-    for (let i = 0; i < filteredTranslations.length; i++) {
-      const item = filteredTranslations[i];
-      const primaryTextValue = item.languages?.[primaryLanguage];
-      const primaryText = String(primaryTextValue || '').toUpperCase();
-
-      if (primaryText.startsWith(letter.toUpperCase())) {
-        targetItem = item;
-        targetItemIndex = i;
-        break;
-      }
-    }
-
-    if (targetItem && targetItem.id !== undefined) {
-      const { pageSize, pageIndex: currentPageIndex } = table.getState().pagination;
-      const targetPageIndex = Math.floor(targetItemIndex / pageSize);
-
-      const isItemOnCurrentPage = targetPageIndex === currentPageIndex;
-
-      if (isItemOnCurrentPage) {
-        const rowElement = document.getElementById(`translation-${targetItem.id}`);
-        if (rowElement) {
-          rowElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        } else {
-          console.warn(`Row 'translation-${targetItem.id}' not found in DOM even if on current page.`);
-          alert(`Could not scroll to item. It might not be visible.`);
-        }
-      } else {
-        setScrollToId(targetItem.id);
-        table.setPageIndex(targetPageIndex);
-      }
-    } else {
+    if (targetItemIndex === -1) {
       alert(`No translations found starting with the letter "${letter}".`);
+      return;
     }
+    jumpToIndex(targetItemIndex);
   };
+
+  // The strip follows the order: letters while the table reads A to Z or Z to A, dates
+  // while it reads newest or oldest first.
+  const indexEntries = React.useMemo<IndexEntry[]>(() => {
+    const byDate = activeSort.order === 'newest' || activeSort.order === 'oldest';
+    if (byDate) {
+      return dateIndexEntries(filteredTranslations).map(({ label, id }) => ({
+        label,
+        ariaLabel: `Scroll to date ${label}`,
+        onClick: () => jumpToIndex(filteredTranslations.findIndex((row) => row.id === id)),
+      }));
+    }
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    return (activeSort.order === 'za' ? [...alphabet].reverse() : alphabet).map((letter) => ({
+      label: letter,
+      ariaLabel: `Scroll to letter ${letter}`,
+      onClick: () => handleLetterClick(letter),
+    }));
+    // `handleLetterClick` and `jumpToIndex` are re-created on every render on purpose —
+    // they read the table instance — so the list depends on the data and the order only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredTranslations, activeSort]);
 
   if (isLoading) {
     return (
@@ -1488,41 +1713,6 @@ export default function Translations() {
             >
               {showMissingOnly ? 'Show all translations' : 'Missing translations'}
             </Button>
-            {availableNamespaces.length > 1 && (
-              <select
-                value={namespaceFilter}
-                onChange={(e) => setNamespaceFilter(e.target.value)}
-                className="special-shadow focus:ring-neo-blue rotate-1 transform rounded-md border border-gray-300 bg-white px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-                aria-label="Filter by namespace"
-              >
-                <option value="">All namespaces</option>
-                {availableNamespaces.map((ns) => (
-                  <option key={ns} value={ns}>
-                    {ns}
-                  </option>
-                ))}
-              </select>
-            )}
-            <select
-              value={reviewFilter}
-              onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
-              className="special-shadow focus:ring-neo-green -rotate-1 transform rounded-md border border-gray-300 bg-white px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-              aria-label="Filter by review"
-            >
-              <option value="all">Reviewed or not</option>
-              <option value="unreviewed">To review</option>
-              <option value="reviewed">Reviewed</option>
-            </select>
-            <select
-              value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-              className="special-shadow focus:ring-neo-blue rotate-1 transform rounded-md border border-gray-300 bg-white px-4 py-2 font-medium text-black focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-              aria-label="Sort"
-            >
-              <option value="alpha">A to Z</option>
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-            </select>
             <Button
               onClick={() => {
                 setReviewIndex(0);
@@ -1633,13 +1823,8 @@ export default function Translations() {
             show={showTeamManagementModal}
           />
         )}
-
-        {!isLoading && !reviewMode && translations.length > 0 && (
-          <div className="mb-4 px-8">
-            <AlphabetNav onLetterClick={handleLetterClick} />
-          </div>
-        )}
       </div>
+      {!isLoading && !reviewMode && translations.length > 0 && <IndexStrip entries={indexEntries} />}
       {reviewMode ? (
         <div className="flex-1 overflow-y-auto pb-8">
           <ReviewPanel
@@ -1657,7 +1842,7 @@ export default function Translations() {
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto pb-8">
-          <div className="flex-1 overflow-x-auto px-8">
+          <div className="flex-1 overflow-x-auto px-8 pr-12">
             <table className="w-max table-fixed border border-gray-200 bg-white">
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
@@ -1666,9 +1851,21 @@ export default function Translations() {
                     {headerGroup.headers.map((header) => (
                       <th
                         key={header.id}
-                        className="w-96 border-b border-gray-200 bg-gray-50 px-4 py-2 text-left align-top"
+                        style={{ width: header.getSize() }}
+                        className="relative border-b border-gray-200 bg-gray-50 px-4 py-2 text-left align-top"
                       >
                         {flexRender(header.column.columnDef.header, header.getContext())}
+                        {header.column.getCanResize() && (
+                          <div
+                            role="separator"
+                            aria-label={`Resize column`}
+                            onMouseDown={header.getResizeHandler()}
+                            onTouchStart={header.getResizeHandler()}
+                            className={`absolute top-0 right-0 h-full w-1.5 cursor-col-resize touch-none select-none hover:bg-blue-400/60 ${
+                              header.column.getIsResizing() ? 'bg-blue-500' : 'bg-transparent'
+                            }`}
+                          />
+                        )}
                       </th>
                     ))}
                   </tr>
