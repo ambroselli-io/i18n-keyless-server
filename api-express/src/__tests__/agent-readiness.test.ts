@@ -4,6 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import { catchErrors, notFound, sendError } from '~/middlewares/errors';
 import openapiRouter from '~/controllers/openapi';
+import { rootMarkdown } from '~/middlewares/markdown-root';
 import type { CustomError } from '~/types/error';
 
 /**
@@ -17,12 +18,16 @@ function agentApp() {
   app.get('/up', (_req, res) => res.status(200).send('OK'));
   app.use('/openapi.json', cors(), openapiRouter);
 
-  // Markdown content negotiation on root.
-  app.get('/', (req, res, next) => {
-    if (!req.accepts('text/markdown')) return next();
-    res.set('Content-Type', 'text/markdown; charset=utf-8');
-    res.set('Vary', 'Accept');
-    res.status(200).send('# i18n-keyless\n');
+  // The REAL root handler, not a retyped copy of it. A copy here is how the `301` to the
+  // docs site reached production: this file passed while the root was broken for every
+  // browser. `root-content-negotiation.test.ts` owns the rule itself.
+  app.get(
+    '/',
+    rootMarkdown(async () => ({ text: '# i18n-keyless\n' })),
+  );
+  app.get('/', (_req, res) => {
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.status(200).send('<!doctype html><title>dashboard</title>');
   });
 
   // A route that throws an exposed error, like the real product.
@@ -153,5 +158,21 @@ describe('markdown content negotiation', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/markdown');
     expect(res.headers['vary']).toContain('Accept');
+  });
+
+  // The regression: a browser sends `*/*;q=0.8`, which matches text/markdown. Checking
+  // `accepts('text/markdown')` alone therefore hijacked the dashboard for every real user.
+  it('serves the dashboard on the root for a browser Accept header', async () => {
+    const res = await request(agentApp())
+      .get('/')
+      .set('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+  });
+
+  it('serves the dashboard on the root for a wildcard Accept header', async () => {
+    const res = await request(agentApp()).get('/').set('Accept', '*/*');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
   });
 });

@@ -23,8 +23,12 @@ import { apiRoutes, type Method } from './helpers/routes';
 const INTERNAL_ROUTES: Array<{ method: Method; path: string; why: string }> = [
   { method: 'get', path: '/health', why: 'legacy alias of /up, kept for the old pm2 health check' },
   { method: 'get', path: '/config.js', why: 'runtime config of the dashboard bundle, same origin only' },
-  { method: 'get', path: '/', why: 'content negotiation: markdown readers are redirected to the docs' },
-  { method: 'get', path: '/llms.txt', why: 'a redirect to the docs site, which owns the file' },
+  {
+    method: 'get',
+    path: '/',
+    why: 'content negotiation: the docs for a markdown reader, the dashboard for a browser',
+  },
+  { method: 'get', path: '/llms.txt', why: 'the llms.txt of the docs site, served from this origin too' },
   { method: 'post', path: '/sentry-check', why: 'operator smoke test of the error reporting' },
   { method: 'get', path: '/robots.txt', why: 'crawler directive, not an API' },
   { method: 'get', path: '/mcp', why: '302 to /mcp/tools for a browser that follows the MCP URL' },

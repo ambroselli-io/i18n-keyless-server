@@ -11,6 +11,7 @@ import passport from './middlewares/passport';
 
 import { APP_URL, ENVIRONMENT, PORT, SENTRY_KEY, VERSION } from './config.ts';
 import { catchErrors, notFound, sendError } from './middlewares/errors.ts';
+import { rootMarkdown } from './middlewares/markdown-root.ts';
 import { capture } from './third-parties/sentry.ts';
 import { announceSettings, appUrl } from './service/instance-settings.ts';
 import { mountDashboard } from './service/dashboard.ts';
@@ -85,14 +86,9 @@ app.get('/config.js', async (req, res) => {
 // Machine-readable API surface for agents.
 app.use('/openapi.json', cors(), openapiRouter);
 
-// Markdown content negotiation: Accept: text/markdown on the root returns the llms.txt docs.
-app.get('/', (req, res, next) => {
-  if (!req.accepts('text/markdown')) return next();
-  res.set('Content-Type', 'text/markdown; charset=utf-8');
-  res.set('Vary', 'Accept');
-  res.set('Cache-Control', 'public, max-age=3600');
-  res.redirect(301, 'https://docs.i18n-keyless.com/llms.txt');
-});
+// Content negotiation on the root: the docs for an agent, the dashboard for a human.
+// The rule, and the trap it guards against, live in the middleware — with its tests.
+app.get('/', rootMarkdown(loadDocs));
 
 // Serve llms.txt directly from the API too, fetched from the docs site.
 app.get(
