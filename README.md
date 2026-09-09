@@ -16,6 +16,13 @@ The client SDKs (React, Vue, Angular, Node, browser, Rails, and more) live in
 [arnaudambro/i18n-keyless](https://github.com/arnaudambro/i18n-keyless) (MIT).
 Documentation: <https://docs.i18n-keyless.com>.
 
+**Common objections — and the facts:**
+
+- **Lock-in?** Self-host the same image, export all translations as JSON, or commit a static bundle. Every SDK is MIT.
+- **Machine translation?** AI is the default. Edit any cell by hand; the AI never overwrites a human edit.
+- **No plurals?** `count`, `ordinal` and `select` produce every CLDR form each language needs, validated by `Intl.PluralRules`.
+- **One maintainer?** The server source is public, every SDK is MIT, the wire protocol is documented. Your data leaves in one JSON export.
+
 ## Run it
 
 With [ONCE](https://once.com):
