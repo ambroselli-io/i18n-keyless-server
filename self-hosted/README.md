@@ -2,8 +2,7 @@
 
 The same product as [i18n-keyless.com](https://i18n-keyless.com) — the translation API,
 the dashboard, the MCP server — in one Docker container, on your own machine. It is the
-very image i18n-keyless.com runs. Fully free, unlimited projects. Donations are optional
-and support development.
+very image i18n-keyless.com runs. Fully free, unlimited projects. You like it? Tip me!
 Full guide: <https://docs.i18n-keyless.com/docs/guides/self-hosting>.
 
 ## With ONCE

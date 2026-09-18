@@ -270,8 +270,7 @@ function LicenseSection({
       }}
     >
       <p className="text-sm text-gray-600">
-        The product is fully free with unlimited projects. Donations are optional and support
-        development —{' '}
+        The product is fully free with unlimited projects. You like it? Tip me —{' '}
         <a href="https://i18n-keyless.com/self-hosted" className="text-blue-600 underline">
           i18n-keyless.com/self-hosted
         </a>

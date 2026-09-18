@@ -10,7 +10,7 @@ runs: the translation API, the dashboard, and the MCP server, in one Docker cont
 
 - **Hosted**: [i18n-keyless.com](https://i18n-keyless.com) — a subscription per project, nothing to run.
 - **Self-hosted**: this image on your own server. Fully free, unlimited projects.
-  Fully free, unlimited projects. [Donations](https://i18n-keyless.com/self-hosted) are optional and support development.
+  Fully free, unlimited projects. You like it? [Tip me!](https://i18n-keyless.com/self-hosted)
 
 The client SDKs (React, Vue, Angular, Node, browser, Rails, and more) live in
 [arnaudambro/i18n-keyless](https://github.com/arnaudambro/i18n-keyless) (MIT).

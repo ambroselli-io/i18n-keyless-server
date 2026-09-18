@@ -181,8 +181,7 @@ function DonationBanner({ instance }: { instance: InstanceResponse['data'] | nul
         <div>
           <p className="font-semibold">Support i18n-keyless</p>
           <p className="mt-1 text-sm text-gray-700">
-            This software is free to use. If it saves you time, consider making a donation — the suggested
-            amount is €30, but any amount helps.{' '}
+            This software is free to use. You like it? Tip me!{' '}
             <a
               href="https://i18n-keyless.com/self-hosted#buy"
               target="_blank"
