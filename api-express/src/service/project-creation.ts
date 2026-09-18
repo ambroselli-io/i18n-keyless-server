@@ -1,8 +1,7 @@
 import type { TranslationsApiKeys, User } from '@prisma/client';
 import { customAlphabet } from 'nanoid';
-import { ENVIRONMENT } from '~/config';
 import prisma from '~/prisma';
-import { appUrl, licenseStatus } from '~/service/instance-settings';
+import { appUrl } from '~/service/instance-settings';
 
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet(alphabet, 16);
@@ -13,49 +12,9 @@ const nanoid = customAlphabet(alphabet, 16);
  * else; a project is live the moment it exists. There is no billing here: the shop that
  * sells hosted plans is an admin user of its own instance.
  *
- * This is also where the licence is worth something. The product installs and runs for
- * free, and no licence ever closes the traffic — `/translate` and `/mcp` answer on a bare
- * install, because an instance that cannot translate is an instance nobody evaluates. What
- * the licence unlocks is the *second* project: one project is free forever, more than one
- * needs the lifetime licence. So the check sits here, on creation, and nowhere else.
+ * The product is fully available without a licence or a donation. A donation gets a licence
+ * key that suppresses the donation prompt in the dashboard; it does not gate any feature.
  */
-
-/**
- * The refusal the free edition answers with. `status` and `expose` are what
- * `middlewares/errors.ts` reads: a 402 whose message reaches the caller verbatim, because
- * the message *is* the product (it says where to paste the licence).
- */
-export class LicenseRequiredError extends Error {
-  readonly status = 402;
-  readonly expose = true;
-  constructor(message: string) {
-    super(message);
-    this.name = 'LicenseRequiredError';
-  }
-}
-
-/**
- * The suite runs unlicensed and creates projects freely; a test that wants the rule flips
- * `enforced` on.
- */
-export const licenseGate = { enforced: ENVIRONMENT !== 'test' };
-
-/**
- * One project is free. Beyond that the instance needs a licence — verified offline, from
- * the environment or from the settings the admin saved.
- */
-export const FREE_PROJECT_LIMIT = 1;
-
-/** Throws `LicenseRequiredError` when this instance may not create one more project. */
-export async function assertCanCreateProject(): Promise<void> {
-  if (!licenseGate.enforced) return;
-  if (licenseStatus().ok) return;
-  const projects = await prisma.translationsApiKeys.count();
-  if (projects < FREE_PROJECT_LIMIT) return;
-  throw new LicenseRequiredError(
-    `The free edition runs one project. Add a licence at ${appUrl()}/settings to create more — https://i18n-keyless.com/self-hosted`,
-  );
-}
 
 /** What to hand a person who has no password yet: the link that sets one. */
 export interface Invitation {
@@ -102,7 +61,6 @@ export async function createProject({
   /** Where this project's subscription is managed, when someone bills for it (the shop does). */
   billing_url?: string | null;
 }): Promise<{ project: TranslationsApiKeys; invitation: Invitation | null }> {
-  await assertCanCreateProject();
   const owner = await ensureUser(owner_email);
   const project = await prisma.translationsApiKeys.create({
     data: {

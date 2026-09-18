@@ -271,8 +271,8 @@ export function announceSettings(): void {
   } else {
     console.log(
       [
-        `i18n-keyless: free edition (${license.error.toLowerCase()}). One project, no limit on it.`,
-        `A lifetime licence unlocks more: paste it at ${appUrl()}/settings (or set LICENSE_KEY).`,
+        `i18n-keyless: no licence key (${license.error.toLowerCase()}). The product is fully free.`,
+        `Donate to support the project and silence this prompt: paste the licence at ${appUrl()}/settings (or set LICENSE_KEY).`,
         'It starts with "ik1." and comes from https://i18n-keyless.com/self-hosted.',
       ].join('\n'),
     );

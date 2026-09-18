@@ -14,7 +14,7 @@ export interface InstanceResponse {
     ai_configured: boolean;
     /** How many projects this instance holds today. */
     project_count: number;
-    /** How many it may hold unlicensed. One: the free edition runs one project. */
+    /** No project limit: the product is fully free. */
     free_project_limit: number;
   };
   error: string;

@@ -270,8 +270,8 @@ function LicenseSection({
       }}
     >
       <p className="text-sm text-gray-600">
-        Free edition: one project, all 48 languages, no expiry. A lifetime licence unlocks unlimited
-        projects —{' '}
+        The product is fully free with unlimited projects. Donations are optional and support
+        development —{' '}
         <a href="https://i18n-keyless.com/self-hosted" className="text-blue-600 underline">
           i18n-keyless.com/self-hosted
         </a>

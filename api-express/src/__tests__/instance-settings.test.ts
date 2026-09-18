@@ -41,7 +41,6 @@ import userRouter from '~/controllers/user';
 import projectRouter from '~/controllers/project';
 import { issuerUrl } from '~/controllers/oauth';
 import prisma from '~/prisma';
-import { licenseGate } from '~/service/project-creation';
 import {
   appUrl,
   getSetting,
@@ -89,7 +88,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  licenseGate.enforced = false;
   vi.unstubAllEnvs();
 });
 
@@ -365,11 +363,7 @@ describe('the free edition: one project', () => {
   const create = (cookie: string, app_name: string) =>
     request(projects()).post('/project').set('Cookie', cookie).send({ app_name });
 
-  const REFUSAL =
-    'The free edition runs one project. Add a licence at https://app.test.i18n-keyless.com/settings to create more — https://i18n-keyless.com/self-hosted';
-
-  it('gives an unlicensed instance its one project, then asks for the licence', async () => {
-    licenseGate.enforced = true;
+  it('lets any instance create as many projects as it likes, with or without a licence', async () => {
     const { cookie } = await admin();
 
     const first = await create(cookie, 'First app');
@@ -377,19 +371,8 @@ describe('the free edition: one project', () => {
     expect(first.body.data.project.app_name).toBe('First app');
 
     const second = await create(cookie, 'Second app');
-    expect(second.status).toBe(402);
-    expect(second.body.error).toBe(REFUSAL);
-    // Refused before anything was written.
-    expect(await prisma.translationsApiKeys.count()).toBe(1);
-  });
-
-  it('lets a licensed instance create as many projects as it likes', async () => {
-    licenseGate.enforced = true;
-    saveSettings({ license_key: LICENSE });
-    const { cookie } = await admin();
-
-    expect((await create(cookie, 'First app')).status).toBe(200);
-    expect((await create(cookie, 'Second app')).status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(second.body.data.project.app_name).toBe('Second app');
     expect(await prisma.translationsApiKeys.count()).toBe(2);
   });
 

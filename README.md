@@ -9,8 +9,8 @@ This repository is the product itself — the very image [i18n-keyless.com](http
 runs: the translation API, the dashboard, and the MCP server, in one Docker container.
 
 - **Hosted**: [i18n-keyless.com](https://i18n-keyless.com) — a subscription per project, nothing to run.
-- **Self-hosted**: this image on your own server. Free to install, one project free, forever.
-  A [€30 lifetime licence](https://i18n-keyless.com/self-hosted) unlocks unlimited projects on an instance.
+- **Self-hosted**: this image on your own server. Fully free, unlimited projects.
+  Fully free, unlimited projects. [Donations](https://i18n-keyless.com/self-hosted) are optional and support development.
 
 The client SDKs (React, Vue, Angular, Node, browser, Rails, and more) live in
 [arnaudambro/i18n-keyless](https://github.com/arnaudambro/i18n-keyless) (MIT).

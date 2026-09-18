@@ -90,9 +90,9 @@ describe('Settings', () => {
 
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/finish setting up/i);
     expect(screen.getByText('No API key yet')).toBeInTheDocument();
-    // No licence is not a fault: it is the free edition, and it says what a licence buys.
+    // No licence is not a fault: it says donations are optional.
     expect(screen.getByText('Free edition')).toBeInTheDocument();
-    expect(within(section(/^licence$/i)).getByText(/one project/i)).toBeInTheDocument();
+    expect(within(section(/^licence$/i)).getByText(/fully free/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^licence key$/i)).toBeEnabled();
   });
 

@@ -27,11 +27,11 @@ describe('GET /instance', () => {
     expect((await request(app).get('/instance')).body.data.needs_setup).toBe(false);
   });
 
-  it('counts the projects against the free edition, so the dashboard can explain itself', async () => {
+  it('counts the projects (no limit: fully free)', async () => {
     const app = makeApp('/instance', instanceRouter);
     const empty = (await request(app).get('/instance')).body.data;
     expect(empty.project_count).toBe(0);
-    expect(empty.free_project_limit).toBe(1);
+    expect(empty.free_project_limit).toBe(Number.MAX_SAFE_INTEGER);
 
     await createApiKey({});
     expect((await request(app).get('/instance')).body.data.project_count).toBe(1);

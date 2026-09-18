@@ -20,7 +20,6 @@ import {
   type SettingKey,
 } from '~/service/instance-settings';
 import { verifyLicense } from '~/service/license';
-import { FREE_PROJECT_LIMIT } from '~/service/project-creation';
 import { isAiProvider } from '~/utils/ai-providers';
 import { translationModel } from '~/utils/ai-model';
 import packageJson from '../../package.json';
@@ -48,7 +47,7 @@ router.get(
         licensed: licenseStatus().ok,
         ai_configured: aiConfig().configured,
         project_count: projects,
-        free_project_limit: FREE_PROJECT_LIMIT,
+        free_project_limit: Number.MAX_SAFE_INTEGER,
       },
       error: '',
       message: '',

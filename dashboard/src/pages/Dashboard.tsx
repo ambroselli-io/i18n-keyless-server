@@ -152,34 +152,56 @@ function NotReadyBanner({ instance, isAdmin }: { instance: InstanceResponse['dat
   );
 }
 
-/**
- * The free edition runs one project, forever, with no other limit. Shown once that one
- * project exists, because that is when the next click is refused — and never on a licensed
- * instance, which has no limit at all.
- */
-function FreeEditionBanner({ instance, isAdmin }: { instance: InstanceResponse['data'] | null; isAdmin: boolean }) {
-  if (!instance || instance.licensed) return null;
-  if (instance.project_count < instance.free_project_limit) return null;
+
+const DONATION_DISMISSED_KEY = 'i18nkeyless-donation-dismissed';
+
+function DonationBanner({ instance }: { instance: InstanceResponse['data'] | null }) {
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(DONATION_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  if (!instance || instance.licensed || dismissed) return null;
+
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      sessionStorage.setItem(DONATION_DISMISSED_KEY, '1');
+    } catch {
+      // private browsing
+    }
+  };
+
   return (
-    <div role="status" className="mb-8 rounded-lg border-2 border-black bg-white p-4">
-      <p className="font-semibold">Free edition: one project.</p>
-      <p className="text-sm text-gray-700">
-        Add a lifetime licence to create more —{' '}
-        <a href="https://i18n-keyless.com/self-hosted" className="font-medium text-blue-700 underline">
-          i18n-keyless.com/self-hosted
-        </a>
-        {isAdmin ? (
-          <>
-            . Paste it on the{' '}
-            <Link to="/settings" className="font-medium text-blue-700 underline">
-              settings screen
-            </Link>
-            .
-          </>
-        ) : (
-          '. Ask an admin of this instance to add it.'
-        )}
-      </p>
+    <div role="status" className="mb-8 rounded-lg border-2 border-black bg-amber-50 p-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="font-semibold">Support i18n-keyless</p>
+          <p className="mt-1 text-sm text-gray-700">
+            This software is free to use. If it saves you time, consider making a donation — the suggested
+            amount is €30, but any amount helps.{' '}
+            <a
+              href="https://i18n-keyless.com/self-hosted#buy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-blue-700 underline"
+            >
+              Donate now
+            </a>
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={dismiss}
+          className="shrink-0 rounded p-1 text-gray-400 hover:text-gray-700"
+          aria-label="Dismiss"
+        >
+          ✕
+        </button>
+      </div>
     </div>
   );
 }
@@ -236,8 +258,8 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-10 md:px-6">
+      <DonationBanner instance={instance} />
       <NotReadyBanner instance={instance} isAdmin={isAdmin} />
-      <FreeEditionBanner instance={instance} isAdmin={isAdmin} />
       <h1 className="mb-2 text-3xl font-bold">Your Projects</h1>
       <p className="mb-8 text-sm text-gray-600">
         You have {projects.length} {projects.length === 1 ? 'project' : 'projects'}.

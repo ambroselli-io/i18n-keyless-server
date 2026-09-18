@@ -23,7 +23,7 @@ import {
   setProjectLanguages,
 } from '~/service/project-admin';
 import { migrateTranslation } from '~/service/migrate-translation';
-import { createProject, LicenseRequiredError } from '~/service/project-creation';
+import { createProject } from '~/service/project-creation';
 import {
   langColumn,
   langColumnOrUndefined,
@@ -643,17 +643,11 @@ export function buildServer(grant: Grant, deps: { fetch?: typeof fetch } = {}) {
             'Only an admin of this instance can create a project. On i18n-keyless.com, create it from the website.',
           );
         }
-        try {
-          const { project, invitation } = await createProject({
-            app_name,
-            owner_email: owner_email ?? grant.userEmail,
-          });
-          return json({ project: publicProject(project), status: 'active', invitation });
-        } catch (error) {
-          // The free edition runs one project; the message says where to add the licence.
-          if (error instanceof LicenseRequiredError) return fail(error.message);
-          throw error;
-        }
+        const { project, invitation } = await createProject({
+          app_name,
+          owner_email: owner_email ?? grant.userEmail,
+        });
+        return json({ project: publicProject(project), status: 'active', invitation });
       },
     );
 

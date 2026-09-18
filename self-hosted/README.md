@@ -2,8 +2,8 @@
 
 The same product as [i18n-keyless.com](https://i18n-keyless.com) — the translation API,
 the dashboard, the MCP server — in one Docker container, on your own machine. It is the
-very image i18n-keyless.com runs. Free to install, and one project is free forever; a €30
-lifetime licence unlocks unlimited projects.
+very image i18n-keyless.com runs. Fully free, unlimited projects. Donations are optional
+and support development.
 Full guide: <https://docs.i18n-keyless.com/docs/guides/self-hosting>.
 
 ## With ONCE

@@ -12,7 +12,6 @@ import { sendError } from '~/middlewares/errors';
 import { SCOPES } from '~/service/oauth-provider';
 import { sha256 } from '~/service/crypto';
 import prisma from '~/prisma';
-import { licenseGate } from '~/service/project-creation';
 import { resetSettingsCache, settingsPath } from '~/service/instance-settings';
 import { createApiKey, createFrenchRow, createUser, findRow, linkUserToProject } from './helpers/factories';
 
@@ -537,21 +536,15 @@ describe('account tools', () => {
   it('create_project refuses the second project of an unlicensed instance, as the API does', async () => {
     const { token, user } = await project();
     await prisma.user.update({ where: { email: user.email }, data: { is_admin: true } });
-    // A developer's own `.env` reaches the test process, and so does whatever the settings
-    // file holds: the instance under test must be plainly unlicensed.
+    // No licence gate: an unlicensed instance can create as many projects as it wants.
     vi.stubEnv('LICENSE_KEY', '');
     rmSync(settingsPath(), { force: true });
     resetSettingsCache();
-    licenseGate.enforced = true;
     try {
-      const refused = await callTool(token, 'create_project', { app_name: 'Second app' });
-      expect(refused.isError).toBe(true);
-      expect(refused.text).toBe(
-        'The free edition runs one project. Add a licence at https://app.test.i18n-keyless.com/settings to create more — https://i18n-keyless.com/self-hosted',
-      );
-      expect(await prisma.translationsApiKeys.count()).toBe(1);
+      const second = await callTool(token, 'create_project', { app_name: 'Second app' });
+      expect(second.isError).toBeFalsy();
+      expect(await prisma.translationsApiKeys.count()).toBe(2);
     } finally {
-      licenseGate.enforced = false;
       vi.unstubAllEnvs();
       resetSettingsCache();
     }

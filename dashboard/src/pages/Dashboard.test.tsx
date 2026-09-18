@@ -91,19 +91,15 @@ describe('Dashboard free-edition banner', () => {
     expect(screen.queryByText(/free edition/i)).not.toBeInTheDocument();
   });
 
-  it('says what a licence buys once the free project is used', async () => {
+  it('shows a donation prompt on an unlicensed instance', async () => {
     useUser.setState({ user: { email: 'admin@example.com', is_admin: true } });
     mockRoute('GET', '/instance', instancePayload({ licensed: false, project_count: 1 }));
     mockRoute('GET', '/project', projectsPayload([]));
     await showDashboard();
 
     const banner = await screen.findByRole('status');
-    expect(banner).toHaveTextContent('Free edition: one project.');
-    expect(banner).toHaveTextContent(/add a lifetime licence to create more/i);
-    expect(within(banner).getByRole('link', { name: /i18n-keyless.com\/self-hosted/i })).toHaveAttribute(
-      'href',
-      'https://i18n-keyless.com/self-hosted',
-    );
+    expect(banner).toHaveTextContent(/support i18n-keyless/i);
+    expect(banner).toHaveTextContent(/donate now/i);
   });
 });
 
