@@ -382,3 +382,17 @@ model OAuthToken {
   @@index([user_email])
   @@index([api_key])
 }
+
+// ---------------------------------------------------------------------------
+// Self-hosted telemetry. Each self-hosted instance pings the SaaS on boot with
+// a stable install ID (generated once, stored on the volume). The SaaS records
+// the ping; the self-hosted instance never reads or queries this table.
+// ---------------------------------------------------------------------------
+model SelfHostedPing {
+  id         String   @id @default(uuid())
+  install_id String
+  version    String
+  created_at DateTime @default(now())
+
+  @@index([install_id])
+}

@@ -46,6 +46,10 @@ ENV NODE_ENV=production \
   DASHBOARD_DIST=../dashboard/dist
 COPY --from=api /app/api-express ./api-express
 COPY --from=dashboard /app/dashboard/dist ./dashboard/dist
+RUN IMAGE_VERSION=$(node -e "process.stdout.write(require('./api-express/package.json').version)") \
+  && echo "IMAGE_VERSION=$IMAGE_VERSION" >> /etc/environment \
+  && echo "$IMAGE_VERSION" > /app/.image-version
+COPY self-hosted/ping.mjs /app/self-hosted/ping.mjs
 COPY self-hosted/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /storage
 VOLUME ["/storage"]

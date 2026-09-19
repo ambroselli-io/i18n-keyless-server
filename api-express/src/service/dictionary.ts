@@ -1,7 +1,14 @@
 import { Prisma, TranslationsApiKeys } from '@prisma/client';
 import prisma from '~/prisma';
 import type { Translations } from 'i18n-keyless-core';
-import { langColumnOrUndefined, splitLangList, toWire, type Dialect, type LangColumn, type V3Lang } from '~/utils/langs';
+import {
+  langColumnOrUndefined,
+  splitLangList,
+  toWire,
+  type Dialect,
+  type LangColumn,
+  type V3Lang,
+} from '~/utils/langs';
 
 /**
  * The dictionary a client downloads: one namespace, rendered per language. Shared by the
@@ -135,7 +142,11 @@ function ugcTextsOf(row: DictRow | undefined): string[] {
     .filter(Boolean) as string[];
 }
 
-export function formatI18nDict(rows: DictRow[], ugcRowsById: Map<number, DictRow>, lang: string): Translations {
+export function formatI18nDict(
+  rows: DictRow[],
+  ugcRowsById: Map<number, DictRow>,
+  lang: string,
+): Translations {
   const column = langColumnOrUndefined(lang);
   const i18nDict: Translations = {};
   for (const row of rows) {

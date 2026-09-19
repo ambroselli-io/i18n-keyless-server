@@ -421,7 +421,10 @@ export function buildServer(grant: Grant, deps: { fetch?: typeof fetch } = {}) {
         description:
           'The precompiled bundle to ship with the app, as files to write under an `i18n-keyless/` directory next to the source: `manifest.json` plus one `<namespace>/<lang>.json` per dictionary. Write every file verbatim, then pass the manifest and a loader to the SDK `bundle` option (see the "Ship translations in the bundle" guide). Re-run it before a release to refresh the files.',
         inputSchema: {
-          namespaces: z.array(z.string().min(1)).optional().describe('Default: every namespace of the project'),
+          namespaces: z
+            .array(z.string().min(1))
+            .optional()
+            .describe('Default: every namespace of the project'),
         },
         annotations: { readOnlyHint: true },
       },

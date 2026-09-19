@@ -135,7 +135,8 @@ function buildSpec() {
             {
               name: 'namespace',
               in: 'query',
-              description: 'Comma-separated list of namespaces to export. Default: every namespace of the project.',
+              description:
+                'Comma-separated list of namespaces to export. Default: every namespace of the project.',
               schema: { type: 'string' },
             },
           ],
@@ -1221,7 +1222,8 @@ function buildSpec() {
                       },
                       translations: {
                         type: 'object',
-                        description: 'Keyed by language code; each value is a dictionary of source_text → translated_text',
+                        description:
+                          'Keyed by language code; each value is a dictionary of source_text → translated_text',
                         additionalProperties: { type: 'object', additionalProperties: { type: 'string' } },
                       },
                     },
@@ -1296,7 +1298,10 @@ function buildSpec() {
                 },
                 version: { type: 'string' },
                 sentry_dsn: { type: 'string', nullable: true },
-                licensed: { type: 'boolean', description: 'Whether a valid licence key (from a donation) is present' },
+                licensed: {
+                  type: 'boolean',
+                  description: 'Whether a valid licence key (from a donation) is present',
+                },
                 ai_configured: { type: 'boolean', description: 'Whether the AI provider has a key' },
                 project_count: { type: 'integer' },
                 free_project_limit: {

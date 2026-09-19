@@ -13,7 +13,14 @@ import type {
   I18nKeylessResponse,
   Translations,
 } from 'i18n-keyless-core';
-import { splitLangList, toV3OrUndefined, toWire, WIRE_LANGS, type Dialect, type WireLang } from '~/utils/langs';
+import {
+  splitLangList,
+  toV3OrUndefined,
+  toWire,
+  WIRE_LANGS,
+  type Dialect,
+  type WireLang,
+} from '~/utils/langs';
 import { sourceHash } from '~/utils/translation-row';
 import {
   formatI18nDict,

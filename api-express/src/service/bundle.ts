@@ -34,7 +34,9 @@ export type BundleManifest = {
   namespaces: Record<string, { lastRefresh: string; languages: string[] }>;
 };
 
-export type ExportBundleResult = { ok: true; bundle: TranslationBundle } | { ok: false; status: number; error: string };
+export type ExportBundleResult =
+  | { ok: true; bundle: TranslationBundle }
+  | { ok: false; status: number; error: string };
 
 export async function exportBundle(
   project: TranslationsApiKeys,

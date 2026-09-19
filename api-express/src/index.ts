@@ -24,6 +24,7 @@ import projectRouter from './controllers/project.ts';
 import oauthRouter, { oauthProtocolRouter } from './controllers/oauth.ts';
 import mcpRouter, { loadDocs } from './controllers/mcp.ts';
 import openapiRouter from './controllers/openapi.ts';
+import selfHostedRouter from './controllers/self-hosted.ts';
 
 import packageJson from '../package.json';
 import { getAllTranslations } from '../scripts/get-all-translations.ts';
@@ -171,6 +172,7 @@ app.use('/oauth', cors(corsOptions), express.json({ limit: '5mb' }), oauthRouter
 // creation, in `service/project-creation.ts`.
 app.use('/mcp', openCors, express.json({ limit: '5mb' }), mcpRouter);
 
+app.use('/self-hosted', cors(), express.json({ limit: '1kb' }), selfHostedRouter);
 app.use('/translate', cors(), express.json({ limit: '5mb' }), translateRouter);
 app.use('/instance', cors(corsOptions), express.json({ limit: '1mb' }), instanceRouter);
 app.use('/user', cors(corsOptions), express.json({ limit: '5mb' }), userRouter);

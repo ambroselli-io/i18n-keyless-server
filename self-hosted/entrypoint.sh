@@ -39,4 +39,15 @@ case "${DATABASE_URL:-}" in
     ;;
 esac
 
+# Anonymous telemetry: tell the SaaS that this instance booted. A stable install ID is
+# generated once and kept on the volume. Set TELEMETRY=off to disable.
+if [ "${TELEMETRY:-on}" != "off" ]; then
+  if [ ! -f "$DATA_DIR/.install-id" ]; then
+    node -e "process.stdout.write(require('node:crypto').randomUUID())" > "$DATA_DIR/.install-id"
+  fi
+  INSTALL_ID="$(cat "$DATA_DIR/.install-id")"
+  IMAGE_VERSION="${IMAGE_VERSION:-$(cat /app/.image-version 2>/dev/null || echo unknown)}"
+  node /app/self-hosted/ping.mjs "$INSTALL_ID" "$IMAGE_VERSION" &
+fi
+
 exec npx tsx ./src/index.ts

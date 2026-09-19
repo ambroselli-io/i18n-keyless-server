@@ -288,7 +288,15 @@ describe('read tools', () => {
     const { json } = await callTool(token, 'export_bundle');
     expect(json.directory).toBe('i18n-keyless');
     expect(Object.keys(json.files).sort()).toEqual(
-      ['manifest.json', 'default/en.json', 'default/es.json', 'default/fr.json', 'checkout/en.json', 'checkout/es.json', 'checkout/fr.json'].sort(),
+      [
+        'manifest.json',
+        'default/en.json',
+        'default/es.json',
+        'default/fr.json',
+        'checkout/en.json',
+        'checkout/es.json',
+        'checkout/fr.json',
+      ].sort(),
     );
     expect(json.files['default/en.json']).toEqual({ Bonjour: 'Hello' });
     expect(json.files['manifest.json'].namespaces.checkout.languages).toEqual(['en', 'es', 'fr']);
