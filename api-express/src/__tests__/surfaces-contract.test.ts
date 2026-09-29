@@ -22,6 +22,11 @@ import { apiRoutes, type Method } from './helpers/routes';
  */
 const INTERNAL_ROUTES: Array<{ method: Method; path: string; why: string }> = [
   { method: 'get', path: '/health', why: 'legacy alias of /up, kept for the old pm2 health check' },
+  {
+    method: 'post',
+    path: '/self-hosted/ping',
+    why: 'install telemetry an instance sends to the maintainer, not a client API',
+  },
   { method: 'get', path: '/config.js', why: 'runtime config of the dashboard bundle, same origin only' },
   {
     method: 'get',

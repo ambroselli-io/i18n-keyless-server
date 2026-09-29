@@ -6,11 +6,18 @@ import { catchErrors } from '~/middlewares/errors';
 import prisma from '~/prisma';
 import { DASHBOARD_SENTRY_KEY } from '~/config';
 import type { RequestWithUser } from '~/types/request';
-import type { AiCheckResponse, InstanceResponse, InstanceSettingsResponse } from '~/types/responses';
+import type {
+  AiCheckResponse,
+  AlertCheckResponse,
+  InstanceResponse,
+  InstanceSettingsResponse,
+} from '~/types/responses';
 import {
   aiConfig,
+  appUrl,
   describeSettings,
   ENV_NAMES,
+  getSetting,
   learnAppUrl,
   licenseStatus,
   normalizeUrl,
@@ -20,6 +27,7 @@ import {
   type SettingKey,
 } from '~/service/instance-settings';
 import { verifyLicense } from '~/service/license';
+import { sendAlert } from '~/service/alert-webhook';
 import { isAiProvider } from '~/utils/ai-providers';
 import { translationModel } from '~/utils/ai-model';
 import packageJson from '../../package.json';
@@ -68,7 +76,7 @@ router.get(
   '/settings',
   ...adminOnly,
   catchErrors(async (req: RequestWithUser, res: express.Response<InstanceSettingsResponse>) => {
-    res.status(200).send({ ok: true, data: describeSettings(req), error: '', message: '' });
+    res.status(200).send({ ok: true, data: await describeSettings(req), error: '', message: '' });
   }),
 );
 
@@ -82,6 +90,7 @@ const settingsSchema = z
     ai_api_key: optionalSetting,
     ai_base_url: optionalSetting,
     app_url: optionalSetting,
+    alert_webhook_url: optionalSetting,
   })
   .strict();
 
@@ -126,7 +135,7 @@ router.put(
       fail(`Unknown AI provider "${patch.ai_provider}"`);
       return;
     }
-    for (const key of ['app_url', 'ai_base_url'] as const) {
+    for (const key of ['app_url', 'ai_base_url', 'alert_webhook_url'] as const) {
       const value = patch[key];
       if (!value) continue;
       const url = normalizeUrl(value);
@@ -140,7 +149,7 @@ router.put(
     saveSettings(patch);
     // The admin saved without a public URL: the one they are on is the right answer.
     learnAppUrl(req);
-    res.status(200).send({ ok: true, data: describeSettings(req), error: '', message: '' });
+    res.status(200).send({ ok: true, data: await describeSettings(req), error: '', message: '' });
   }),
 );
 
@@ -194,6 +203,45 @@ router.post(
       const message = error instanceof Error ? error.message : String(error);
       res.status(400).send({ ok: false, error: `The provider refused: ${message}`, data: null, message: '' });
     }
+  }),
+);
+
+/**
+ * One test message to the webhook as typed (or the saved one), so an admin sees it arrive
+ * before saving it.
+ */
+router.post(
+  '/settings/alert-check',
+  ...adminOnly,
+  catchErrors(async (req: RequestWithUser, res: express.Response<AlertCheckResponse>) => {
+    const parsed = z
+      .object({ alert_webhook_url: optionalSetting })
+      .strict()
+      .safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).send({ ok: false, error: 'Invalid settings', data: null, message: '' });
+      return;
+    }
+    const typed = parsed.data.alert_webhook_url?.trim();
+    const url = typed ? normalizeUrl(typed) : getSetting('alert_webhook_url');
+    if (!url) {
+      res.status(400).send({
+        ok: false,
+        error: typed ? 'alert_webhook_url must be an http(s) URL' : 'No webhook URL',
+        data: null,
+        message: '',
+      });
+      return;
+    }
+    const result = await sendAlert(
+      `i18n-keyless (${appUrl()}): a test alert. You will get a message here when your AI provider refuses the translations.`,
+      url,
+    );
+    if (!result.ok) {
+      res.status(400).send({ ok: false, error: result.error, data: null, message: '' });
+      return;
+    }
+    res.status(200).send({ ok: true, data: { sent: true }, error: '', message: '' });
   }),
 );
 

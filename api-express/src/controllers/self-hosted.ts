@@ -9,7 +9,8 @@ router.post(
   catchErrors(async (req: express.Request, res: express.Response) => {
     const { install_id, version } = req.body ?? {};
     if (!install_id || typeof install_id !== 'string') {
-      return res.status(400).json({ ok: false, error: 'install_id required' });
+      res.status(400).json({ ok: false, error: 'install_id required' });
+      return;
     }
 
     await prisma.selfHostedPing.create({

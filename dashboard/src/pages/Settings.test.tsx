@@ -22,11 +22,14 @@ const DEFAULT_MODELS = {
   'openai-compatible': 'llama3.1',
 } as const;
 
-function aView(patch: {
-  license?: Partial<InstanceSettingsView['license']>;
-  ai?: Partial<InstanceSettingsView['ai']>;
-  app_url?: Partial<InstanceSettingsView['app_url']>;
-} = {}): InstanceSettingsView {
+function aView(
+  patch: {
+    license?: Partial<InstanceSettingsView['license']>;
+    ai?: Partial<InstanceSettingsView['ai']>;
+    app_url?: Partial<InstanceSettingsView['app_url']>;
+    alerts?: Partial<InstanceSettingsView['alerts']>;
+  } = {},
+): InstanceSettingsView {
   return {
     license: {
       status: 'missing',
@@ -46,9 +49,11 @@ function aView(patch: {
       key_preview: null,
       base_url: null,
       configured: false,
+      refusal: null,
       sources: { provider: 'none', model: 'none', api_key: 'none', base_url: 'none' },
       ...patch.ai,
     },
+    alerts: { webhook_preview: null, source: 'none', ...patch.alerts },
     app_url: {
       value: null,
       effective: 'http://localhost:1800',
@@ -107,6 +112,49 @@ describe('Settings', () => {
     expect(screen.getByText('Free edition')).toBeInTheDocument();
   });
 
+  it('shows what the provider said when it refused the last translation', async () => {
+    mockRoute('GET', '/instance/settings', {
+      ok: true,
+      data: aView({
+        ai: {
+          configured: true,
+          provider: 'openai',
+          refusal: { message: 'You have no credits remaining.', at: '2026-09-28T17:30:28.000Z' },
+        },
+      }),
+    });
+    await renderRoute(<Settings />, { url: '/settings' });
+
+    const ai = await screen.findByRole('form', { name: /AI provider/i });
+    expect(within(ai).getByText('Refused by the provider')).toBeInTheDocument();
+    expect(within(ai).getByRole('alert')).toHaveTextContent('You have no credits remaining.');
+  });
+
+  it('sends a test alert to the URL as typed, then saves it', async () => {
+    mockRoute('GET', '/instance/settings', { ok: true, data: aView({ ai: { configured: true } }) });
+    mockRoute('POST', '/instance/settings/alert-check', { ok: true, data: { sent: true } });
+    mockRoute('PUT', '/instance/settings', {
+      ok: true,
+      data: aView({ ai: { configured: true }, alerts: { webhook_preview: 'ntfy.sh/…opic', source: 'file' } }),
+    });
+    await renderRoute(<Settings />, { url: '/settings' });
+
+    const alerts = await screen.findByRole('form', { name: /Alerts/i });
+    expect(within(alerts).getByText('Off')).toBeInTheDocument();
+    await userEvent.type(within(alerts).getByLabelText('Webhook URL'), 'https://ntfy.sh/my-topic');
+    await userEvent.click(within(alerts).getByRole('button', { name: 'Send a test alert' }));
+    expect(await within(alerts).findByText(/Sent\./)).toBeInTheDocument();
+    expect(requestsFor('POST', '/instance/settings/alert-check')[0].body).toEqual({
+      alert_webhook_url: 'https://ntfy.sh/my-topic',
+    });
+
+    await userEvent.click(within(alerts).getByRole('button', { name: 'Save the alerts' }));
+    await waitFor(() => expect(within(alerts).getByText('On')).toBeInTheDocument());
+    expect(requestsFor('PUT', '/instance/settings')[0].body).toEqual({
+      alert_webhook_url: 'https://ntfy.sh/my-topic',
+    });
+  });
+
   it('says the instance is ready, and where the projects are, once it is', async () => {
     mockRoute('GET', '/instance/settings', {
       ok: true,
@@ -135,12 +183,17 @@ describe('Settings', () => {
     await user.click(screen.getByRole('button', { name: /save the licence/i }));
 
     await waitFor(() => expect(requestsFor('PUT', '/instance/settings')).toHaveLength(1));
-    expect(requestsFor('PUT', '/instance/settings')[0].body).toEqual({ license_key: 'ik1.payload.signature' });
+    expect(requestsFor('PUT', '/instance/settings')[0].body).toEqual({
+      license_key: 'ik1.payload.signature',
+    });
     expect(await screen.findByText('Licensed to buyer@example.com')).toBeInTheDocument();
     expect(within(section(/^licence$/i)).getByRole('status')).toHaveTextContent(/saved/i);
     // The field empties: the key is on the server now, and the preview says which one.
     expect(screen.getByLabelText(/^licence key$/i)).toHaveValue('');
-    expect(screen.getByLabelText(/^licence key$/i)).toHaveAttribute('placeholder', expect.stringContaining('ik1.…abcd'));
+    expect(screen.getByLabelText(/^licence key$/i)).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining('ik1.…abcd'),
+    );
   });
 
   it('keeps a refused licence in the field, with the reason', async () => {

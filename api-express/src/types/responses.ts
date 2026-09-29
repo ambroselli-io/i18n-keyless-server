@@ -37,6 +37,14 @@ export interface AiCheckResponse {
   message: string;
 }
 
+/** `POST /instance/settings/alert-check`: the test alert went out. */
+export interface AlertCheckResponse {
+  ok: boolean;
+  data: { sent: true } | null;
+  error: string;
+  message: string;
+}
+
 export interface UserConnexionResponse {
   ok: boolean;
   data: {

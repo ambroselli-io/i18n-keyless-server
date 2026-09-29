@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import API from '@app/services/api';
-import type { InstanceResponse, ProjectsResponse } from '@api/src/types/responses';
+import type { InstanceResponse, InstanceSettingsResponse, ProjectsResponse } from '@api/src/types/responses';
 import { ArrowRightIcon } from '@heroicons/react/20/solid';
 import { Link } from '@tanstack/react-router';
 import NewProject from '@app/components/NewProject';
 import { useMostFreshUser } from '@app/utils/get-most-fresh-user';
 
 type Project = ProjectsResponse['data']['projects'][number];
+type AiRefusal = NonNullable<InstanceSettingsResponse['data']>['ai']['refusal'];
 
 /**
  * Pause or resume a project: a paused key answers 401 to the SDK, so the app falls back to
@@ -134,7 +135,13 @@ function ProjectCard({ project, isAdmin }: { project: Project; isAdmin: boolean 
  * not answer (the projects' own error covers that). A missing licence is not a fault: it
  * is the free edition, and `FreeEditionBanner` says what it costs.
  */
-function NotReadyBanner({ instance, isAdmin }: { instance: InstanceResponse['data'] | null; isAdmin: boolean }) {
+function NotReadyBanner({
+  instance,
+  isAdmin,
+}: {
+  instance: InstanceResponse['data'] | null;
+  isAdmin: boolean;
+}) {
   if (!instance || instance.ai_configured) return null;
   return (
     <div role="status" className="bg-neo-yellow/40 mb-8 rounded-lg border-2 border-black p-4">
@@ -152,6 +159,25 @@ function NotReadyBanner({ instance, isAdmin }: { instance: InstanceResponse['dat
   );
 }
 
+/**
+ * The AI provider refused the last call: a wrong key, no credits. Admins only — the reason
+ * comes from the admin-only settings, and nobody else can fix it. The SDKs are never told:
+ * they print into every visitor's console.
+ */
+function AiRefusedBanner({ refusal }: { refusal: AiRefusal | null }) {
+  if (!refusal) return null;
+  return (
+    <div role="alert" className="mb-8 rounded-lg border-2 border-black bg-red-100 p-4">
+      <p className="font-semibold">Your AI provider refuses the translations: new texts stay untranslated.</p>
+      <p className="text-sm text-gray-700">
+        Usually a wrong API key or no credits left.{' '}
+        <Link to="/settings" hash="settings-ai" className="font-medium text-blue-700 underline">
+          See what it said
+        </Link>
+      </p>
+    </div>
+  );
+}
 
 const DONATION_DISMISSED_KEY = 'i18nkeyless-donation-dismissed';
 
@@ -213,11 +239,20 @@ export default function Dashboard() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [aiRefusal, setAiRefusal] = useState<AiRefusal | null>(null);
+
   useEffect(() => {
     API.get({ path: '/instance' }).then((response) => {
       if (response.ok) setInstance(response.data);
     });
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    API.get({ path: '/instance/settings' }).then((response) => {
+      if (response.ok) setAiRefusal(response.data?.ai.refusal ?? null);
+    });
+  }, [isAdmin]);
 
   useEffect(() => {
     const fetchProjects = async () => {
@@ -259,6 +294,7 @@ export default function Dashboard() {
     <div className="mx-auto w-full max-w-6xl px-4 py-10 md:px-6">
       <DonationBanner instance={instance} />
       <NotReadyBanner instance={instance} isAdmin={isAdmin} />
+      <AiRefusedBanner refusal={aiRefusal} />
       <h1 className="mb-2 text-3xl font-bold">Your Projects</h1>
       <p className="mb-8 text-sm text-gray-600">
         You have {projects.length} {projects.length === 1 ? 'project' : 'projects'}.

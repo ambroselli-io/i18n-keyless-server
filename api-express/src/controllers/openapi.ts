@@ -335,6 +335,7 @@ function buildSpec() {
                     ai_api_key: { type: 'string', nullable: true },
                     ai_base_url: { type: 'string', nullable: true },
                     app_url: { type: 'string', nullable: true },
+                    alert_webhook_url: { type: 'string', nullable: true },
                   },
                 },
               },
@@ -386,6 +387,42 @@ function buildSpec() {
                       reply: { type: 'string' },
                     },
                   },
+                  error: { type: 'string' },
+                  message: { type: 'string' },
+                },
+              }),
+            },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+          },
+        },
+      },
+      '/instance/settings/alert-check': {
+        post: {
+          operationId: 'checkAlertWebhook',
+          summary: 'Send a test alert to a webhook (admin only)',
+          description:
+            'POSTs one test message to the supplied (or saved) alert webhook: Slack, Discord, ntfy, or any URL taking a JSON body.',
+          tags: ['Instance'],
+          security: [{ jwtCookie: [] }],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { alert_webhook_url: { type: 'string', nullable: true } },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'The test alert was accepted by the webhook',
+              ...jsonContent({
+                type: 'object',
+                properties: {
+                  ok: { type: 'boolean' },
+                  data: { type: 'object', properties: { sent: { type: 'boolean' } } },
                   error: { type: 'string' },
                   message: { type: 'string' },
                 },

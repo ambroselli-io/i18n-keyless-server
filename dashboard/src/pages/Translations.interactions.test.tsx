@@ -1302,7 +1302,8 @@ describe('Jumping to a letter that is filtered out of the table', () => {
 // that is due to be rewritten for TanStack Start are not worth a hundredfold slowdown.
 
 describe('a plural / select cell (ICU message)', () => {
-  const RU = '{count, plural, one {{count} товар} few {{count} товара} many {{count} товаров} other {{count} товара}}';
+  const RU =
+    '{count, plural, one {{count} товар} few {{count} товара} many {{count} товаров} other {{count} товара}}';
 
   function pluralRow() {
     return translationsPayload({
@@ -1351,7 +1352,8 @@ describe('a plural / select cell (ICU message)', () => {
 
   it('keeps a message it cannot split as a plain text cell', async () => {
     const user = userEvent.setup();
-    const nested = '{gender, select, female {{count, plural, one {a} other {b}}} other {{count, plural, one {a} other {b}}}}';
+    const nested =
+      '{gender, select, female {{count, plural, one {a} other {b}}} other {{count, plural, one {a} other {b}}}}';
     mockRoute(
       'GET',
       '/project/translations',

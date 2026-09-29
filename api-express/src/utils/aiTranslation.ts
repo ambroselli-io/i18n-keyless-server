@@ -4,6 +4,8 @@ import prisma from '~/prisma';
 import { capture } from '~/third-parties/sentry';
 import { isV3Lang, type V3Lang as SupportedLang } from '~/utils/langs';
 import { translationModel } from '~/utils/ai-model';
+import { REFUSED_FINISH_REASON, refusalReason } from '~/service/ai-status';
+import { alertOnProviderChange } from '~/service/alert-webhook';
 import {
   hasSpec,
   pluralCategoriesFor,
@@ -227,6 +229,8 @@ async function callModelWithRetries(prompt: string): Promise<ModelResponse> {
       return (await attemptCall()) as unknown as ModelResponse;
     } catch (error) {
       lastError = error;
+      // A wrong key or an empty balance does not heal in 40 seconds: fail now.
+      if (refusalReason(error)) throw error;
       const delays = isRateLimitError(error) ? RATE_LIMIT_RETRY_DELAYS_MS : RETRY_DELAYS_MS;
       if (attempt >= delays.length) throw lastError;
       await sleep(withJitter(delays[attempt]));
@@ -259,6 +263,7 @@ async function recordModelCall(
       response_timestamp: response.response.timestamp,
     },
   });
+  await alertOnProviderChange();
   const euros = Math.round(response.usage.totalTokens * EUROS_PER_TOKEN * 100000) / 100000;
   // update the api key with the new consumed tokens
   await prisma.translationsApiKeys.update({
@@ -380,11 +385,17 @@ async function translateWithAIUncoalesced(
     return finalTranslations;
   } catch (error: any) {
     console.error('Translation error:', error);
-    // The failure used to be silent ({} returned, empty row left behind). Alert on it:
-    // an LLM outage is an incident, not a log line.
-    capture(error, {
-      extra: { i18nKeylessApiKey, sourceLanguage, targetLanguages: uniqueTargetLangs.join(','), key },
-    });
+    // The provider's own words, unwrapped from the SDK's "Failed after 3 attempts" when it refused.
+    const refusal = refusalReason(error);
+    if (!refusal) {
+      // A refusal (key, credits, model) is the operator's to fix: it is shown to the
+      // instance's admins (service/ai-status.ts), not sent to the maintainer's Sentry.
+      // The failure used to be silent ({} returned, empty row left behind). Alert on it:
+      // an LLM outage is an incident, not a log line.
+      capture(error, {
+        extra: { i18nKeylessApiKey, sourceLanguage, targetLanguages: uniqueTargetLangs.join(','), key },
+      });
+    }
     // Fallback: return original text for all languages
 
     await prisma.lLMRequest.create({
@@ -392,10 +403,12 @@ async function translateWithAIUncoalesced(
         apiKey: i18nKeylessApiKey,
         user_request_primary_language: sourceLanguage,
         user_request_target_languages: uniqueTargetLangs.join(','),
-        error: error.message,
+        error: refusal ?? error.message,
+        finishReason: refusal ? REFUSED_FINISH_REASON : null,
         user_response_object: {},
       },
     });
+    if (refusal) await alertOnProviderChange();
     return {};
   }
 }

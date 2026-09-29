@@ -36,11 +36,45 @@ beforeEach(() => {
   // describe below.
   useUser.setState({ user: { email: 'dev@example.com', is_admin: false } });
   mockRoute('GET', '/instance', instancePayload());
+  mockRoute('GET', '/instance/settings', { ok: true, data: { ai: { refusal: null } } });
 });
 
 async function showDashboard() {
   return await renderRoute(<Dashboard />, { url: '/dashboard' });
 }
+
+describe('Dashboard AI refusal banner', () => {
+  const refused = {
+    ok: true,
+    data: { ai: { refusal: { message: 'You have no credits remaining.', at: '2026-09-28T17:30:28.000Z' } } },
+  };
+
+  it('tells an admin the provider refuses, and links to the reason', async () => {
+    useUser.setState({ user: { email: 'admin@example.com', is_admin: true } });
+    mockRoute('GET', '/instance/settings', refused);
+    mockRoute('GET', '/project', projectsPayload([]));
+    await showDashboard();
+
+    const banner = await screen.findByRole('alert');
+    expect(banner).toHaveTextContent('Your AI provider refuses the translations');
+    // the provider's words stay on the settings page
+    expect(banner).not.toHaveTextContent('credits remaining');
+    expect(within(banner).getByRole('link', { name: 'See what it said' })).toHaveAttribute(
+      'href',
+      '/settings#settings-ai',
+    );
+  });
+
+  it('asks nothing and shows nothing to a member', async () => {
+    mockRoute('GET', '/instance/settings', refused);
+    mockRoute('GET', '/project', projectsPayload([]));
+    await showDashboard();
+
+    await screen.findByRole('heading', { name: 'Your Projects' });
+    expect(screen.queryByText(/refuses the translations/)).not.toBeInTheDocument();
+    expect(requestsFor('GET', '/instance/settings')).toHaveLength(0);
+  });
+});
 
 describe('Dashboard readiness banner', () => {
   it('shows nothing when the instance can translate', async () => {
@@ -58,7 +92,10 @@ describe('Dashboard readiness banner', () => {
 
     const banner = await screen.findByRole('status');
     expect(banner).toHaveTextContent('not ready to translate: no AI key.');
-    expect(within(banner).getByRole('link', { name: /finish the setup/i })).toHaveAttribute('href', '/settings');
+    expect(within(banner).getByRole('link', { name: /finish the setup/i })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
   });
 
   it('tells a member to ask an admin', async () => {

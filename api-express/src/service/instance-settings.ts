@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import type express from 'express';
 import { ENVIRONMENT, PORT } from '~/config';
 import { verifyLicense } from '~/service/license';
+import { latestProviderRefusal } from '~/service/ai-status';
 import { AI_PROVIDERS, DEFAULT_MODELS, isAiProvider, type AiProvider } from '~/utils/ai-providers';
 import type { InstanceSettingsView, SettingSource } from '~/types/instance';
 
@@ -29,6 +30,7 @@ export const SETTING_KEYS = [
   'ai_api_key',
   'ai_base_url',
   'app_url',
+  'alert_webhook_url',
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export type InstanceSettings = Partial<Record<SettingKey, string>>;
@@ -41,6 +43,7 @@ export const ENV_NAMES: Record<SettingKey, readonly string[]> = {
   ai_api_key: ['AI_API_KEY', 'MISTRAL_API_KEY'],
   ai_base_url: ['AI_BASE_URL'],
   app_url: ['APP_URL', 'API_URL'],
+  alert_webhook_url: ['ALERT_WEBHOOK_URL'],
 };
 
 /**
@@ -211,7 +214,7 @@ export function normalizeUrl(value: string): string | null {
 }
 
 /** The settings, as the dashboard shows them. `req` supplies the suggested public URL. */
-export function describeSettings(req?: express.Request): InstanceSettingsView {
+export async function describeSettings(req?: express.Request): Promise<InstanceSettingsView> {
   const license = licenseStatus();
   const ai = aiConfig();
   const appUrlValue = getSetting('app_url') ?? null;
@@ -242,6 +245,7 @@ export function describeSettings(req?: express.Request): InstanceSettingsView {
       key_preview: preview(ai.apiKey),
       base_url: ai.baseURL ?? null,
       configured: ai.configured,
+      refusal: await latestProviderRefusal(),
       sources: {
         provider: settingSource('ai_provider'),
         model: settingSource('ai_model'),
@@ -255,7 +259,21 @@ export function describeSettings(req?: express.Request): InstanceSettingsView {
       suggested: req ? requestOrigin(req) : null,
       source: settingSource('app_url'),
     },
+    alerts: {
+      webhook_preview: previewUrl(getSetting('alert_webhook_url')),
+      source: settingSource('alert_webhook_url'),
+    },
   };
+}
+
+/** A webhook URL is a secret (Slack's, ntfy's topic): the host and the last characters only. */
+export function previewUrl(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    return `${new URL(value).host}/…${value.slice(-4)}`;
+  } catch {
+    return preview(value);
+  }
 }
 
 /**

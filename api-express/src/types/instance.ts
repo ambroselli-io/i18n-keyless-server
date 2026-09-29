@@ -32,12 +32,23 @@ export interface InstanceSettingsView {
     base_url: string | null;
     /** A key is in place, or the provider needs none (a local Ollama). */
     configured: boolean;
+    /**
+     * The provider refused the last call (a wrong key, no credits): what it said, and when.
+     * Admins only — never on a public route, never to an SDK.
+     */
+    refusal: { message: string; at: string } | null;
     sources: {
       provider: SettingSource;
       model: SettingSource;
       api_key: SettingSource;
       base_url: SettingSource;
     };
+  };
+  /** Where the instance POSTs when the AI provider starts refusing, and when it answers again. */
+  alerts: {
+    /** The host and the last characters: the URL itself is a secret. */
+    webhook_preview: string | null;
+    source: SettingSource;
   };
   app_url: {
     /** What is configured, if anything. */

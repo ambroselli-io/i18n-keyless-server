@@ -51,7 +51,8 @@ import {
   settingSource,
 } from '~/service/instance-settings';
 import { makeApp } from './helpers/app';
-import { createUser } from './helpers/factories';
+import { createApiKey, createUser } from './helpers/factories';
+import { REFUSED_FINISH_REASON } from '~/service/ai-status';
 import { jwtCookie } from './helpers/jwt';
 
 function signLicense(payload: { id: string; email: string; issued_at?: string }) {
@@ -83,7 +84,15 @@ beforeEach(() => {
   generateText.mockReset();
   // The developer's own `.env` reaches the test process (a licence, a provider, a port);
   // the environment under test is exactly what vitest.config.ts injects and nothing more.
-  for (const name of ['LICENSE_KEY', 'AI_PROVIDER', 'AI_MODEL', 'AI_API_KEY', 'AI_BASE_URL', 'DATABASE_URL'])
+  for (const name of [
+    'LICENSE_KEY',
+    'AI_PROVIDER',
+    'AI_MODEL',
+    'AI_API_KEY',
+    'AI_BASE_URL',
+    'DATABASE_URL',
+    'ALERT_WEBHOOK_URL',
+  ])
     vi.stubEnv(name, '');
 });
 
@@ -216,6 +225,30 @@ describe('GET /instance/settings', () => {
       suggested: 'http://i18n.example.com',
       source: 'env',
     });
+  });
+
+  it("shows the provider's last refusal to admins, and never on the public GET /instance", async () => {
+    const { cookie } = await admin();
+    const none = await request(instance()).get('/instance/settings').set('Cookie', cookie);
+    expect(none.body.data.ai.refusal).toBeNull();
+
+    const project = await createApiKey();
+    await prisma.lLMRequest.create({
+      data: {
+        apiKey: project.key,
+        user_request_primary_language: 'en',
+        user_request_target_languages: 'de',
+        user_response_object: {},
+        error: 'You have no credits remaining.',
+        finishReason: REFUSED_FINISH_REASON,
+      },
+    });
+    const refused = await request(instance()).get('/instance/settings').set('Cookie', cookie);
+    expect(refused.body.data.ai.refusal).toMatchObject({ message: 'You have no credits remaining.' });
+    expect(refused.body.data.ai.refusal.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const publicView = await request(instance()).get('/instance');
+    expect(publicView.text).not.toContain('credits');
   });
 
   it('tells a missing licence from a bad one', async () => {
@@ -358,6 +391,67 @@ describe('POST /instance/settings/ai-check', () => {
  * SDK and the agents answer on a bare install. The licence unlocks the *second* project,
  * and that is the only thing it unlocks (`service/project-creation.ts`).
  */
+describe('the alert webhook', () => {
+  const HOOK = 'https://hooks.slack.com/services/T0/B0/secretsecret';
+
+  it('is saved, validated, and shown as a preview only', async () => {
+    const { cookie } = await admin();
+    const bad = await request(instance())
+      .put('/instance/settings')
+      .set('Cookie', cookie)
+      .send({ alert_webhook_url: 'not a url' });
+    expect(bad.status).toBe(400);
+
+    const res = await request(instance())
+      .put('/instance/settings')
+      .set('Cookie', cookie)
+      .send({ alert_webhook_url: HOOK });
+    expect(res.status).toBe(200);
+    expect(getSetting('alert_webhook_url')).toBe(HOOK);
+    expect(res.body.data.alerts).toEqual({ webhook_preview: 'hooks.slack.com/…cret', source: 'file' });
+    expect(res.text).not.toContain('secretsecret');
+  });
+
+  it('POST /instance/settings/alert-check sends one test message, and says why it failed', async () => {
+    const { cookie } = await admin();
+    const fetchMock = vi.fn().mockResolvedValue(new Response('ok'));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const member = await createUser();
+      const denied = await request(instance())
+        .post('/instance/settings/alert-check')
+        .set('Cookie', jwtCookie(member.email))
+        .send({ alert_webhook_url: HOOK });
+      expect(denied.status).toBe(403);
+
+      const none = await request(instance())
+        .post('/instance/settings/alert-check')
+        .set('Cookie', cookie)
+        .send({});
+      expect(none.body.error).toBe('No webhook URL');
+
+      const sent = await request(instance())
+        .post('/instance/settings/alert-check')
+        .set('Cookie', cookie)
+        .send({ alert_webhook_url: HOOK });
+      expect(sent.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(HOOK);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toMatch(/a test alert/);
+
+      fetchMock.mockResolvedValue(new Response('no_service', { status: 404 }));
+      const refused = await request(instance())
+        .post('/instance/settings/alert-check')
+        .set('Cookie', cookie)
+        .send({ alert_webhook_url: HOOK });
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toBe('The webhook answered HTTP 404');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('the free edition: one project', () => {
   const projects = () => makeApp('/project', projectRouter, { passport: true });
   const create = (cookie: string, app_name: string) =>

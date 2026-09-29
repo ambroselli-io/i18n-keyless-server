@@ -7,7 +7,8 @@ import type { InstanceSettingsView, SettingSource } from '@api/src/types/instanc
 import type { AiProvider } from '@api/src/utils/ai-providers';
 
 /**
- * The instance's own settings: the licence, the AI provider, the public URL. Admins only.
+ * The instance's own settings: the licence, the AI provider, the alerts, the public URL.
+ * Admins only.
  *
  * This is where a ONCE install gets configured: ONCE asks for a host name and nothing else,
  * so the image boots unlicensed, the first admin lands here, and pastes the licence in.
@@ -32,6 +33,7 @@ const ENV_NAMES = {
   ai_api_key: 'AI_API_KEY',
   ai_base_url: 'AI_BASE_URL',
   app_url: 'APP_URL',
+  alert_webhook_url: 'ALERT_WEBHOOK_URL',
 } as const;
 
 const inputClass =
@@ -104,14 +106,15 @@ export default function Settings() {
           </>
         ) : (
           <>
-            One thing and it translates: a key at the AI provider of your choice. It is checked before it
-            is saved.
+            One thing and it translates: a key at the AI provider of your choice. It is checked before it is
+            saved.
           </>
         )
       }
     >
       <LicenseSection view={view} onSaved={setView} />
       <AiSection view={view} onSaved={setView} />
+      <AlertsSection view={view} onSaved={setView} />
       <AppUrlSection view={view} onSaved={setView} />
     </Shell>
   );
@@ -345,7 +348,15 @@ function AiSection({
     <Section
       id="ai"
       title="AI provider"
-      status={ai.configured ? <Badge tone="ok">{`${ai.provider} / ${ai.model}`}</Badge> : <Badge tone="warn">No API key yet</Badge>}
+      status={
+        ai.refusal ? (
+          <Badge tone="bad">Refused by the provider</Badge>
+        ) : ai.configured ? (
+          <Badge tone="ok">{`${ai.provider} / ${ai.model}`}</Badge>
+        ) : (
+          <Badge tone="warn">No API key yet</Badge>
+        )
+      }
       saveLabel="Save the AI settings"
       busy={busy}
       error={error}
@@ -363,6 +374,18 @@ function AiSection({
       <p className="text-sm text-gray-600">
         Translations are made by the model you choose, on your own account. A whole app costs cents.
       </p>
+      {ai.refusal ? (
+        <div role="alert" className="rounded-lg border-2 border-red-700 bg-red-50 p-3 text-sm">
+          <p className="font-semibold text-red-800">
+            The provider refused the last translation, on {new Date(ai.refusal.at).toLocaleString()}:
+          </p>
+          <p className="mt-1 font-mono break-words text-red-900">{ai.refusal.message}</p>
+          <p className="mt-2 text-gray-700">
+            New texts stay untranslated until it is fixed: add credits or change the key at your provider,
+            then test it below. This message clears at the next translation that succeeds.
+          </p>
+        </div>
+      ) : null}
       <div>
         <label htmlFor="ai_provider" className={labelClass}>
           Provider
@@ -408,7 +431,9 @@ function AiSection({
           name="ai_api_key"
           type="password"
           className={`${inputClass} font-mono text-sm`}
-          placeholder={ai.key_preview ? `${ai.key_preview} — leave empty to keep it` : 'the key at your provider'}
+          placeholder={
+            ai.key_preview ? `${ai.key_preview} — leave empty to keep it` : 'the key at your provider'
+          }
           disabled={ai.sources.api_key === 'env' || busy}
           autoComplete="off"
         />
@@ -461,6 +486,129 @@ function AiSection({
   );
 }
 
+/**
+ * Where the instance says so when the AI provider starts refusing the translations (a wrong
+ * key, no credits) and when it answers again: one POST per change, to a URL the admin
+ * already watches. Free on both sides.
+ */
+function AlertsSection({
+  view,
+  onSaved,
+}: {
+  view: InstanceSettingsView;
+  onSaved: (view: InstanceSettingsView) => void;
+}) {
+  const { alerts } = view;
+  const { busy, error, saved, save } = useSave(onSaved);
+  const locked = alerts.source === 'env';
+  const [check, setCheck] = useState<{ status: 'idle' | 'busy' | 'ok' | 'error'; text: string }>({
+    status: 'idle',
+    text: '',
+  });
+
+  const test = async (form: HTMLFormElement) => {
+    setCheck({ status: 'busy', text: '' });
+    const response = await API.post({
+      path: '/instance/settings/alert-check',
+      body: { alert_webhook_url: field(form, 'alert_webhook_url') },
+    });
+    setCheck(
+      response.ok
+        ? { status: 'ok', text: '' }
+        : { status: 'error', text: response.error || 'Something went wrong' },
+    );
+  };
+
+  return (
+    <Section
+      id="alerts"
+      title="Alerts"
+      status={alerts.webhook_preview ? <Badge tone="ok">On</Badge> : <Badge tone="warn">Off</Badge>}
+      saveLabel="Save the alerts"
+      busy={busy}
+      error={error}
+      saved={saved}
+      locked={locked}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const url = field(form, 'alert_webhook_url');
+        // An empty field keeps the saved URL; "Turn off" clears it.
+        if (url && (await save({ alert_webhook_url: url }))) {
+          form.reset();
+          setCheck({ status: 'idle', text: '' });
+        }
+      }}
+    >
+      <p className="text-sm text-gray-600">
+        Get a message when your AI provider refuses the translations — a wrong key, no credits left — and when
+        it works again. Paste a Slack or Discord webhook, an{' '}
+        <a
+          href="https://ntfy.sh"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-blue-600 underline"
+        >
+          ntfy.sh
+        </a>{' '}
+        topic URL for a free push to your phone, or any URL that takes a JSON POST.
+      </p>
+      <div>
+        <label htmlFor="alert_webhook_url" className={labelClass}>
+          Webhook URL
+        </label>
+        <input
+          id="alert_webhook_url"
+          name="alert_webhook_url"
+          type="url"
+          className={`${inputClass} font-mono text-sm`}
+          placeholder={
+            alerts.webhook_preview
+              ? `${alerts.webhook_preview} — leave empty to keep it`
+              : 'https://ntfy.sh/your-secret-topic'
+          }
+          disabled={locked || busy}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <EnvNote source={alerts.source} name={ENV_NAMES.alert_webhook_url} />
+      </div>
+      {!locked ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={busy || check.status === 'busy'}
+            onClick={(event) => test(event.currentTarget.form as HTMLFormElement)}
+            className="rounded-md border-2 border-black bg-white px-3 py-1 text-sm font-bold transition-all hover:-translate-y-0.5 disabled:opacity-50"
+          >
+            {check.status === 'busy' ? 'Sending...' : 'Send a test alert'}
+          </button>
+          {alerts.webhook_preview ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => save({ alert_webhook_url: '' })}
+              className="text-sm font-medium text-gray-600 underline"
+            >
+              Turn off
+            </button>
+          ) : null}
+          {check.status === 'ok' ? (
+            <p role="status" className="w-full text-sm text-emerald-700">
+              Sent. Check that it arrived.
+            </p>
+          ) : null}
+          {check.status === 'error' ? (
+            <p role="alert" className="w-full text-sm text-red-600">
+              {check.text}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </Section>
+  );
+}
+
 function AppUrlSection({
   view,
   onSaved,
@@ -485,7 +633,10 @@ function AppUrlSection({
 
   if (!editing) {
     return (
-      <section aria-labelledby="settings-app-url" className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+      <section
+        aria-labelledby="settings-app-url"
+        className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
+      >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 id="settings-app-url" className="text-xl font-bold">
             Public URL
@@ -534,13 +685,13 @@ function AppUrlSection({
       {mismatch ? (
         <p role="alert" className="text-sm text-amber-800">
           You opened this dashboard on <code>{origin}</code>, but the instance thinks it lives at{' '}
-          <code>{app_url.effective}</code>. Invitation links and MCP clients use the latter. If you moved
-          the instance, save the new address.
+          <code>{app_url.effective}</code>. Invitation links and MCP clients use the latter. If you moved the
+          instance, save the new address.
         </p>
       ) : (
         <p className="text-sm text-gray-600">
-          The address people open this dashboard on. It goes into the invitation links, it is the address
-          MCP clients see, and it decides whether the session cookie is <code>secure</code>.
+          The address people open this dashboard on. It goes into the invitation links, it is the address MCP
+          clients see, and it decides whether the session cookie is <code>secure</code>.
         </p>
       )}
       <div>

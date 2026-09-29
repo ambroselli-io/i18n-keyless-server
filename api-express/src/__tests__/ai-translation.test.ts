@@ -3,10 +3,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const generateObject = vi.hoisted(() => vi.fn());
 vi.mock('ai', () => ({ generateObject }));
 vi.mock('~/utils/ai-model', () => ({ translationModel: () => ({ modelId: 'mistral-small-latest' }) }));
+const capture = vi.hoisted(() => vi.fn());
+vi.mock('~/third-parties/sentry', () => ({ capture }));
 
 import { translateWithAI } from '~/utils/aiTranslation';
 import prisma from '~/prisma';
 import { createApiKey } from './helpers/factories';
+import { latestProviderRefusal, REFUSED_FINISH_REASON } from '~/service/ai-status';
 
 /** Shapes a generateObject result the way the Vercel AI SDK does. */
 const aiResult = (object: Record<string, string>) => ({
@@ -19,6 +22,7 @@ const aiResult = (object: Record<string, string>) => ({
 
 beforeEach(() => {
   generateObject.mockReset();
+  capture.mockReset();
 });
 
 describe('translateWithAI', () => {
@@ -349,6 +353,125 @@ describe('translateWithAI', () => {
 
     expect(out).toEqual({}); // graceful fallback, the row stays translatable later
     expect(generateObject).toHaveBeenCalledTimes(3); // 1 attempt + 2 retries
+    // an outage is ours: the maintainer hears about it, the operator is not blamed
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(await latestProviderRefusal()).toBeNull();
+  });
+});
+
+describe('translateWithAI — the provider refuses the operator (key, credits, model)', () => {
+  // What the AI SDK threw in production (Sentry 7759649719): OpenAI answers an empty
+  // balance with a 429, and generateObject wraps it in a RetryError.
+  const noCredits = () =>
+    Object.assign(new Error('Failed after 3 attempts. Last error: You have no credits remaining.'), {
+      name: 'AI_RetryError',
+      lastError: Object.assign(
+        new Error('You have no credits remaining. Add credits to continue using the API.'),
+        {
+          name: 'AI_APICallError',
+          statusCode: 429,
+          responseBody: '{"error":{"code":"insufficient_quota"}}',
+        },
+      ),
+    });
+
+  it('an empty balance: no retry, no Sentry, the reason kept for the operator', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValue(noCredits());
+
+    const out = await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour sans crédit',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(out).toEqual({});
+    expect(generateObject).toHaveBeenCalledTimes(1);
+    expect(capture).not.toHaveBeenCalled();
+    // the provider's own words, unwrapped from "Failed after 3 attempts"
+    expect((await latestProviderRefusal())?.message).toBe(
+      'You have no credits remaining. Add credits to continue using the API.',
+    );
+  });
+
+  it('a wrong key (401): no retry, no Sentry', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValue(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour mauvaise clé',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(generateObject).toHaveBeenCalledTimes(1);
+    expect(capture).not.toHaveBeenCalled();
+    expect((await latestProviderRefusal())?.message).toBe('Unauthorized');
+  });
+
+  it('a plain rate limit is still a rate limit, not a refusal', async () => {
+    const key = await createApiKey();
+    generateObject
+      .mockRejectedValueOnce(Object.assign(new Error('Requests rate limit exceeded'), { statusCode: 429 }))
+      .mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour pressé',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(generateObject).toHaveBeenCalledTimes(2);
+    expect(await latestProviderRefusal()).toBeNull();
+  });
+
+  it('a call that passes clears the refusal — no state but the LLMRequest rows', async () => {
+    const key = await createApiKey();
+    await prisma.lLMRequest.create({
+      data: {
+        apiKey: key.key,
+        user_request_primary_language: 'fr',
+        user_request_target_languages: 'en',
+        user_response_object: {},
+        error: 'old news',
+        finishReason: REFUSED_FINISH_REASON,
+        created_at: new Date(Date.now() - 60_000),
+      },
+    });
+    expect((await latestProviderRefusal())?.message).toBe('old news');
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour rechargé',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect(await latestProviderRefusal()).toBeNull();
+  });
+
+  it('a transient failure after a refusal does not hide it', async () => {
+    const key = await createApiKey();
+    generateObject.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Un',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+    generateObject.mockRejectedValue(Object.assign(new Error('boom'), { statusCode: 500 }));
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Deux',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    expect((await latestProviderRefusal())?.message).toBe('Unauthorized');
   });
 });
 
