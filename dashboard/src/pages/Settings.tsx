@@ -115,6 +115,7 @@ export default function Settings() {
       <LicenseSection view={view} onSaved={setView} />
       <AiSection view={view} onSaved={setView} />
       <AlertsSection view={view} onSaved={setView} />
+      <UpdatesSection view={view} onSaved={setView} />
       <AppUrlSection view={view} onSaved={setView} />
     </Shell>
   );
@@ -606,6 +607,134 @@ function AlertsSection({
         </div>
       ) : null}
     </Section>
+  );
+}
+
+/**
+ * Product-update emails from the maintainer: security and bug fixes. Opt-in, confirmed by
+ * a link (double opt-in); the address goes to the maintainer and nowhere else.
+ */
+function UpdatesSection({
+  view,
+  onSaved,
+}: {
+  view: InstanceSettingsView;
+  onSaved: (view: InstanceSettingsView) => void;
+}) {
+  const { updates } = view;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const call = async (
+    request: Promise<{ ok: boolean; data: InstanceSettingsView | null; error?: string }>,
+  ) => {
+    setBusy(true);
+    setError(null);
+    const response = await request;
+    setBusy(false);
+    if (response.ok && response.data) onSaved(response.data);
+    else setError(response.error || 'Something went wrong');
+  };
+  const subscribe = (email: string) => call(API.post({ path: '/instance/updates', body: { email } }));
+  const unsubscribe = () => call(API.delete({ path: '/instance/updates' }));
+
+  const status = {
+    none: <Badge tone="warn">Off</Badge>,
+    pending: <Badge tone="warn">Waiting for your confirmation</Badge>,
+    confirmed: <Badge tone="ok">On</Badge>,
+    unknown: <Badge tone="warn">On, unconfirmed</Badge>,
+  }[updates.status];
+
+  return (
+    <section
+      aria-labelledby="settings-updates"
+      className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm"
+    >
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="settings-updates" className="text-xl font-bold">
+          Product updates
+        </h2>
+        {status}
+      </div>
+      <p className="text-sm text-gray-600">
+        Get notified of important updates for the product, like security updates or bug fixes. A few emails a
+        year, no marketing. Your address goes to the maintainer of i18n-keyless and nowhere else.
+      </p>
+      {updates.email ? (
+        <div className="mt-4 flex flex-col gap-3 text-sm">
+          {updates.status === 'pending' ? (
+            <p role="status">
+              We sent a confirmation link to <strong>{updates.email}</strong>. Click it to start the emails.
+            </p>
+          ) : updates.status === 'unknown' ? (
+            <p role="status">
+              Subscribed as <strong>{updates.email}</strong>. The maintainer&apos;s server did not answer, so
+              the confirmation cannot be checked right now.
+            </p>
+          ) : (
+            <p role="status">
+              Subscribed as <strong>{updates.email}</strong>.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-4">
+            {updates.status === 'pending' ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => subscribe(updates.email!)}
+                className="font-medium text-blue-600 underline disabled:opacity-50"
+              >
+                Send the link again
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={unsubscribe}
+              className="font-medium text-gray-600 underline disabled:opacity-50"
+            >
+              Unsubscribe
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="mt-4 flex flex-wrap items-end gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void subscribe(field(event.currentTarget, 'updates_email'));
+          }}
+        >
+          <div className="min-w-64 flex-1">
+            <label htmlFor="updates_email" className={labelClass}>
+              Email
+            </label>
+            <input
+              id="updates_email"
+              name="updates_email"
+              type="email"
+              required
+              className={inputClass}
+              placeholder="you@example.com"
+              disabled={busy}
+              autoComplete="email"
+            />
+          </div>
+          <Button
+            type="submit"
+            disabled={busy}
+            className="special-shadow bg-neo-yellow hover:bg-neo-yellow/90 font-medium text-black"
+          >
+            {busy ? 'Sending...' : 'Subscribe'}
+          </Button>
+        </form>
+      )}
+      {error ? (
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {error}
+        </p>
+      ) : null}
+    </section>
   );
 }
 

@@ -14,6 +14,7 @@ import { catchErrors, notFound, sendError } from './middlewares/errors.ts';
 import { rootMarkdown } from './middlewares/markdown-root.ts';
 import { capture } from './third-parties/sentry.ts';
 import { announceSettings, appUrl } from './service/instance-settings.ts';
+import { bootPing } from './service/telemetry.ts';
 import { mountDashboard } from './service/dashboard.ts';
 
 import translateRouter from './controllers/translate.ts';
@@ -190,6 +191,7 @@ async function start() {
   // Start the server
   app.listen(PORT, () => {
     console.log(`RUN ON PORT ${PORT}`);
+    bootPing();
   });
 }
 

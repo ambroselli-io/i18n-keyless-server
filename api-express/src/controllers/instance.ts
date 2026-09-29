@@ -28,6 +28,7 @@ import {
 } from '~/service/instance-settings';
 import { verifyLicense } from '~/service/license';
 import { sendAlert } from '~/service/alert-webhook';
+import { requestConfirmation, sendPing } from '~/service/telemetry';
 import { isAiProvider } from '~/utils/ai-providers';
 import { translationModel } from '~/utils/ai-model';
 import packageJson from '../../package.json';
@@ -110,8 +111,8 @@ router.put(
       return;
     }
     const patch: Partial<Record<SettingKey, string | null>> = {};
-    for (const key of SETTING_KEYS) {
-      if (!(key in parsed.data)) continue;
+    // `updates_email` is not in the schema: it changes through /updates, which confirms it.
+    for (const key of Object.keys(parsed.data) as Array<keyof typeof parsed.data>) {
       patch[key] = parsed.data[key]?.trim() || null;
     }
     const fail = (error: string) => res.status(400).send({ ok: false, error, data: null, message: '' });
@@ -242,6 +243,46 @@ router.post(
       return;
     }
     res.status(200).send({ ok: true, data: { sent: true }, error: '', message: '' });
+  }),
+);
+
+/**
+ * Product-update emails: the admin gives an address, the shop mails a confirmation link
+ * (double opt-in), and the address rides on every ping from then on. The product sends no
+ * email itself; `service/telemetry.ts` holds the whole exchange.
+ */
+router.post(
+  '/updates',
+  ...adminOnly,
+  catchErrors(async (req: RequestWithUser, res: express.Response<InstanceSettingsResponse>) => {
+    const parsed = z.object({ email: z.string().trim().toLowerCase().email().max(254) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).send({ ok: false, error: 'A valid email address, please', data: null, message: '' });
+      return;
+    }
+    const sent = await requestConfirmation(parsed.data.email);
+    if (!sent.ok) {
+      res.status(502).send({
+        ok: false,
+        error: `The confirmation email could not be sent: ${sent.error}`,
+        data: null,
+        message: '',
+      });
+      return;
+    }
+    saveSettings({ updates_email: parsed.data.email });
+    await sendPing();
+    res.status(200).send({ ok: true, data: await describeSettings(req), error: '', message: '' });
+  }),
+);
+
+router.delete(
+  '/updates',
+  ...adminOnly,
+  catchErrors(async (req: RequestWithUser, res: express.Response<InstanceSettingsResponse>) => {
+    saveSettings({ updates_email: null });
+    await sendPing();
+    res.status(200).send({ ok: true, data: await describeSettings(req), error: '', message: '' });
   }),
 );
 

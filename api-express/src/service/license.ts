@@ -60,3 +60,35 @@ export function verifyLicense(
     return { ok: false, error: 'Malformed licence payload' };
   }
 }
+
+/**
+ * Any other message the shop signs with the licence key pair, under its own prefix so a
+ * licence is never mistaken for it (and the reverse): `iku1` is a product-update email
+ * link (`service/updates.ts`). Same format, same public key.
+ */
+export function verifySigned<T>(
+  prefix: string,
+  token: string | undefined,
+  publicKeyBase64 = LICENSE_PUBLIC_KEY,
+): { ok: true; payload: T } | { ok: false; error: string } {
+  if (!token) return { ok: false, error: 'No token' };
+  const [tokenPrefix, body, signature] = token.trim().split('.');
+  if (tokenPrefix !== prefix || !body || !signature) return { ok: false, error: 'Malformed token' };
+  const publicKey = createPublicKey({
+    key: Buffer.from(publicKeyBase64, 'base64'),
+    type: 'spki',
+    format: 'der',
+  });
+  let valid = false;
+  try {
+    valid = verify(null, Buffer.from(`${prefix}.${body}`), publicKey, Buffer.from(signature, 'base64url'));
+  } catch {
+    valid = false;
+  }
+  if (!valid) return { ok: false, error: 'Invalid signature' };
+  try {
+    return { ok: true, payload: JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T };
+  } catch {
+    return { ok: false, error: 'Malformed payload' };
+  }
+}

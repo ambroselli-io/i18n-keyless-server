@@ -397,6 +397,39 @@ function buildSpec() {
           },
         },
       },
+      '/instance/updates': {
+        post: {
+          operationId: 'subscribeToUpdates',
+          summary: 'Subscribe an email to product-update emails (admin only)',
+          description:
+            'Asks the maintainer to send a confirmation link to the address (double opt-in), then keeps it in the instance settings. Returns the settings.',
+          tags: ['Instance'],
+          security: [{ jwtCookie: [] }],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['email'], properties: { email: { type: 'string' } } },
+              },
+            },
+          },
+          responses: {
+            '200': { description: 'The settings, with `updates.status` = pending' },
+            '400': { $ref: '#/components/responses/BadRequest' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+            '502': { description: 'The confirmation email could not be sent' },
+          },
+        },
+        delete: {
+          operationId: 'unsubscribeFromUpdates',
+          summary: 'Stop the product-update emails (admin only)',
+          tags: ['Instance'],
+          security: [{ jwtCookie: [] }],
+          responses: {
+            '200': { description: 'The settings, with `updates.status` = none' },
+            '403': { $ref: '#/components/responses/Forbidden' },
+          },
+        },
+      },
       '/instance/settings/alert-check': {
         post: {
           operationId: 'checkAlertWebhook',

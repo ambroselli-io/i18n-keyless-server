@@ -50,6 +50,12 @@ export interface InstanceSettingsView {
     webhook_preview: string | null;
     source: SettingSource;
   };
+  /** Product-update emails (security and bug fixes), opt-in, confirmed by a link. */
+  updates: {
+    email: string | null;
+    /** `unknown`: the maintainer's instance did not answer. */
+    status: 'none' | 'pending' | 'confirmed' | 'unknown';
+  };
   app_url: {
     /** What is configured, if anything. */
     value: string | null;

@@ -452,6 +452,88 @@ describe('the alert webhook', () => {
   });
 });
 
+describe('the product-update subscription', () => {
+  /** The shop's subscribe endpoint, then the ping to the maintainer's instance, then the status. */
+  function answer(routes: Record<string, unknown>) {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      const match = Object.keys(routes).find((path) => url.includes(path));
+      if (!match) throw new Error(`unexpected fetch ${url}`);
+      return new Response(JSON.stringify(routes[match]));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('asks the shop for a confirmation link, keeps the address, and shows it pending', async () => {
+    const { cookie } = await admin();
+    const fetchMock = answer({
+      '/api/updates/subscribe': { ok: true },
+      '/self-hosted/ping': { ok: true, data: { subscription: 'pending' } },
+      '/self-hosted/subscription': { ok: true, data: { subscription: 'pending' } },
+    });
+    try {
+      const res = await request(instance())
+        .post('/instance/updates')
+        .set('Cookie', cookie)
+        .send({ email: 'Ops@Example.com' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.updates).toEqual({ email: 'ops@example.com', status: 'pending' });
+      expect(getSetting('updates_email')).toBe('ops@example.com');
+      const subscribe = fetchMock.mock.calls.find(([url]) => url.includes('/api/updates/subscribe'))!;
+      expect(JSON.parse((subscribe[1]!).body as string)).toMatchObject({
+        email: 'ops@example.com',
+        install_id: expect.any(String),
+      });
+      const ping = fetchMock.mock.calls.find(([url]) => url.includes('/self-hosted/ping'))!;
+      expect(JSON.parse((ping[1]!).body as string).email).toBe('ops@example.com');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps nothing when the confirmation email could not be sent', async () => {
+    const { cookie } = await admin();
+    answer({ '/api/updates/subscribe': { ok: false, error: 'Too many requests' } });
+    try {
+      const res = await request(instance())
+        .post('/instance/updates')
+        .set('Cookie', cookie)
+        .send({ email: 'ops@example.com' });
+      expect(res.status).toBe(502);
+      expect(res.body.error).toMatch(/Too many requests/);
+      expect(getSetting('updates_email')).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses a bad address and a member; unsubscribes with DELETE', async () => {
+    const { cookie } = await admin();
+    const bad = await request(instance())
+      .post('/instance/updates')
+      .set('Cookie', cookie)
+      .send({ email: 'nope' });
+    expect(bad.status).toBe(400);
+    const member = await createUser();
+    const denied = await request(instance())
+      .post('/instance/updates')
+      .set('Cookie', jwtCookie(member.email))
+      .send({ email: 'ops@example.com' });
+    expect(denied.status).toBe(403);
+
+    saveSettings({ updates_email: 'ops@example.com' });
+    const fetchMock = answer({ '/self-hosted/ping': { ok: true, data: { subscription: 'none' } } });
+    try {
+      const res = await request(instance()).delete('/instance/updates').set('Cookie', cookie);
+      expect(res.body.data.updates).toEqual({ email: null, status: 'none' });
+      const ping = fetchMock.mock.calls.find(([url]) => url.includes('/self-hosted/ping'))!;
+      expect(JSON.parse((ping[1]!).body as string).email).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('the free edition: one project', () => {
   const projects = () => makeApp('/project', projectRouter, { passport: true });
   const create = (cookie: string, app_name: string) =>

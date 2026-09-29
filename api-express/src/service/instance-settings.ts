@@ -4,6 +4,8 @@ import type express from 'express';
 import { ENVIRONMENT, PORT } from '~/config';
 import { verifyLicense } from '~/service/license';
 import { latestProviderRefusal } from '~/service/ai-status';
+// A cycle (telemetry reads the settings), safe: each side only calls the other at run time.
+import { subscriptionStatus } from '~/service/telemetry';
 import { AI_PROVIDERS, DEFAULT_MODELS, isAiProvider, type AiProvider } from '~/utils/ai-providers';
 import type { InstanceSettingsView, SettingSource } from '~/types/instance';
 
@@ -31,6 +33,7 @@ export const SETTING_KEYS = [
   'ai_base_url',
   'app_url',
   'alert_webhook_url',
+  'updates_email',
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export type InstanceSettings = Partial<Record<SettingKey, string>>;
@@ -44,6 +47,8 @@ export const ENV_NAMES: Record<SettingKey, readonly string[]> = {
   ai_base_url: ['AI_BASE_URL'],
   app_url: ['APP_URL', 'API_URL'],
   alert_webhook_url: ['ALERT_WEBHOOK_URL'],
+  // Dashboard only: a subscription is confirmed by a link, not declared in a file.
+  updates_email: [],
 };
 
 /**
@@ -263,7 +268,15 @@ export async function describeSettings(req?: express.Request): Promise<InstanceS
       webhook_preview: previewUrl(getSetting('alert_webhook_url')),
       source: settingSource('alert_webhook_url'),
     },
+    updates: await describeUpdates(),
   };
+}
+
+/** The product-update subscription: the address kept here, and what the maintainer's side says of it. */
+async function describeUpdates(): Promise<InstanceSettingsView['updates']> {
+  const email = getSetting('updates_email') ?? null;
+  if (!email) return { email: null, status: 'none' };
+  return { email, status: (await subscriptionStatus()) ?? 'unknown' };
 }
 
 /** A webhook URL is a secret (Slack's, ntfy's topic): the host and the last characters only. */

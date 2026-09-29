@@ -388,11 +388,27 @@ model OAuthToken {
 // a stable install ID (generated once, stored on the volume). The SaaS records
 // the ping; the self-hosted instance never reads or queries this table.
 // ---------------------------------------------------------------------------
+/// One row per event of a self-hosted instance: a boot, a subscription change, a confirmation.
+/// The latest row of an install_id is that install's state.
 model SelfHostedPing {
-  id         String   @id @default(uuid())
-  install_id String
-  version    String
-  created_at DateTime @default(now())
+  id                 String    @id @default(uuid())
+  install_id         String
+  version            String
+  created_at         DateTime  @default(now())
+  /// Product-update emails: the address the admin gave in /settings, or null.
+  email              String?
+  /// Set once the address clicked the confirmation link (double opt-in); carried to later rows.
+  email_confirmed_at DateTime?
+  /// once | kubernetes | podman | docker | other
+  install_method     String?
+  /// sqlite | postgres
+  database           String?
+  /// The provider name only, never the key.
+  ai_provider        String?
+  arch               String?
+  node_version       String?
+  /// ISO 3166-1 alpha-2, looked up from the IP at receipt; the IP itself is not stored.
+  country            String?
 
   @@index([install_id])
 }

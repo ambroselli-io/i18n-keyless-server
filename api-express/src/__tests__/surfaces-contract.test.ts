@@ -27,6 +27,27 @@ const INTERNAL_ROUTES: Array<{ method: Method; path: string; why: string }> = [
     path: '/self-hosted/ping',
     why: 'install telemetry an instance sends to the maintainer, not a client API',
   },
+  {
+    method: 'get',
+    path: '/self-hosted/subscription',
+    why: 'telemetry registry, called by the instances only',
+  },
+  {
+    method: 'get',
+    path: '/self-hosted/confirm',
+    why: 'the link in a confirmation email, opened by a person',
+  },
+  { method: 'get', path: '/self-hosted/unsubscribe', why: 'the link in an update email, opened by a person' },
+  {
+    method: 'post',
+    path: '/self-hosted/unsubscribe',
+    why: 'one-click unsubscribe (RFC 8058), sent by a mail client',
+  },
+  {
+    method: 'get',
+    path: '/self-hosted/subscribers',
+    why: "the shop's updates:send script, on our instance only",
+  },
   { method: 'get', path: '/config.js', why: 'runtime config of the dashboard bundle, same origin only' },
   {
     method: 'get',

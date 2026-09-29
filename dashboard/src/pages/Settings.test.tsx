@@ -28,6 +28,7 @@ function aView(
     ai?: Partial<InstanceSettingsView['ai']>;
     app_url?: Partial<InstanceSettingsView['app_url']>;
     alerts?: Partial<InstanceSettingsView['alerts']>;
+    updates?: Partial<InstanceSettingsView['updates']>;
   } = {},
 ): InstanceSettingsView {
   return {
@@ -54,6 +55,7 @@ function aView(
       ...patch.ai,
     },
     alerts: { webhook_preview: null, source: 'none', ...patch.alerts },
+    updates: { email: null, status: 'none', ...patch.updates },
     app_url: {
       value: null,
       effective: 'http://localhost:1800',
@@ -153,6 +155,48 @@ describe('Settings', () => {
     expect(requestsFor('PUT', '/instance/settings')[0].body).toEqual({
       alert_webhook_url: 'https://ntfy.sh/my-topic',
     });
+  });
+
+  it('subscribes an email to the product updates, then says a confirmation link is on its way', async () => {
+    mockRoute('GET', '/instance/settings', { ok: true, data: aView({ ai: { configured: true } }) });
+    mockRoute('POST', '/instance/updates', {
+      ok: true,
+      data: aView({ ai: { configured: true }, updates: { email: 'ops@example.com', status: 'pending' } }),
+    });
+    await renderRoute(<Settings />, { url: '/settings' });
+
+    const updates = await screen.findByRole('region', { name: 'Product updates' });
+    expect(within(updates).getByText(/security updates or bug fixes/)).toBeInTheDocument();
+    await userEvent.type(within(updates).getByLabelText('Email'), 'ops@example.com');
+    await userEvent.click(within(updates).getByRole('button', { name: 'Subscribe' }));
+
+    expect(await within(updates).findByText('Waiting for your confirmation')).toBeInTheDocument();
+    expect(within(updates).getByRole('status')).toHaveTextContent('confirmation link to ops@example.com');
+    expect(requestsFor('POST', '/instance/updates')[0].body).toEqual({ email: 'ops@example.com' });
+  });
+
+  it('unsubscribes a confirmed address, and shows why a subscription failed', async () => {
+    mockRoute('GET', '/instance/settings', {
+      ok: true,
+      data: aView({ ai: { configured: true }, updates: { email: 'ops@example.com', status: 'confirmed' } }),
+    });
+    mockRoute('DELETE', '/instance/updates', { ok: true, data: aView({ ai: { configured: true } }) });
+    mockRoute(
+      'POST',
+      '/instance/updates',
+      { ok: false, data: null, error: 'The confirmation email could not be sent: HTTP 429' },
+      502,
+    );
+    await renderRoute(<Settings />, { url: '/settings' });
+
+    const updates = await screen.findByRole('region', { name: 'Product updates' });
+    expect(within(updates).getByRole('status')).toHaveTextContent('Subscribed as ops@example.com');
+    await userEvent.click(within(updates).getByRole('button', { name: 'Unsubscribe' }));
+    expect(await within(updates).findByText('Off')).toBeInTheDocument();
+
+    await userEvent.type(within(updates).getByLabelText('Email'), 'ops@example.com');
+    await userEvent.click(within(updates).getByRole('button', { name: 'Subscribe' }));
+    expect(await within(updates).findByRole('alert')).toHaveTextContent('HTTP 429');
   });
 
   it('says the instance is ready, and where the projects are, once it is', async () => {
