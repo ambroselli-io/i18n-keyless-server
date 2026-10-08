@@ -298,14 +298,40 @@ export function validateIcuMessage(text: string, lang: string, spec: MessageForm
 }
 
 /**
- * The last resort after a failed retry: a message whose only fault is a *missing* plural
- * category gets that category from `other` (the generic form, readable if not perfect),
- * so the cell is filled instead of retried on every request. Null when nothing else fits.
+ * `#` is standard ICU for "the number", and models write it about half the time however
+ * the prompt words it, the corrective call included. The SDK fills `{count}`, not `#`, so
+ * every `#` inside a `count` block (a select nested in it included) becomes `{count}`.
+ * Blocks nested in a select are walked too. A block is rebuilt only when it changed.
+ */
+function hashToCount(text: string, kind: IcuKind, inPlural = false): string {
+  let out = text;
+  const outer: IcuBlock[] = [];
+  for (let block = findIcuBlock(text); block; block = findIcuBlock(text, block.end)) outer.push(block);
+  for (const block of outer.reverse()) {
+    const plural = inPlural || (block.variable === PLURAL_VARIABLE && block.kind === kind);
+    const branches = Object.entries(block.branches).map(([key, body]) => {
+      const walked = hashToCount(body, kind, plural);
+      return [key, plural ? walked.replace(/#/g, `{${PLURAL_VARIABLE}}`) : walked];
+    });
+    if (branches.every(([key, body]) => block.branches[key] === body)) continue;
+    out = `${out.slice(0, block.start)}{${block.variable}, ${block.kind}, ${branches
+      .map(([key, body]) => `${key} {${body}}`)
+      .join(' ')}}${out.slice(block.end)}`;
+  }
+  return out;
+}
+
+/**
+ * The last resort after a failed retry: a `#` becomes `{count}` (`hashToCount`), and a
+ * message whose only fault is a *missing* plural category gets that category from `other`
+ * (the generic form, readable if not perfect), so the cell is filled instead of retried on
+ * every request. Null when nothing else fits.
  */
 export function repairIcuMessage(text: string, lang: string, spec: MessageFormatSpec): string | null {
   if (!spec.plural) return null;
   const kind = spec.plural === 'ordinal' ? 'selectordinal' : 'plural';
   const expected = pluralCategoriesFor(lang, spec.plural);
+  text = hashToCount(text, kind);
   let repaired = text;
   // Outer blocks only, rebuilt right to left so the offsets stay valid.
   const outer: IcuBlock[] = [];

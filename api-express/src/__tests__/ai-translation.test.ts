@@ -12,7 +12,7 @@ import { createApiKey } from './helpers/factories';
 import { latestProviderRefusal, REFUSED_FINISH_REASON } from '~/service/ai-status';
 
 /** Shapes a generateObject result the way the Vercel AI SDK does. */
-const aiResult = (object: Record<string, string>) => ({
+const aiResult = (object: Record<string, unknown>) => ({
   object,
   response: { modelId: 'mistral-small-latest', id: 'resp-1', timestamp: new Date() },
   finishReason: 'stop',
@@ -131,6 +131,101 @@ describe('translateWithAI', () => {
     });
 
     expect(out).toEqual({ en: 'Hello' });
+  });
+
+  // The three shapes production answered with (Sentry I18N-SAAS-H). Each held the right
+  // translations, and the strict record(string, string) schema threw them all away: the
+  // string stayed untranslated and failed again on the next request.
+  describe('a wrapped answer', () => {
+    const wrapped = [
+      {
+        name: 'nested under the source language',
+        sourceLanguage: 'fr' as const,
+        targetLanguages: ['en' as const],
+        answer: { fr: { en: 'I feel the satisfaction of success.' } },
+        expected: { en: 'I feel the satisfaction of success.' },
+      },
+      {
+        name: 'nested under a name of its own',
+        sourceLanguage: 'en' as const,
+        targetLanguages: ['it' as const, 'de' as const],
+        answer: { dictionary: { it: 'È la prova.', de: 'Das ist der Test.' } },
+        expected: { it: 'È la prova.', de: 'Das ist der Test.' },
+      },
+      {
+        name: 'flat, with a schema keyword copied in',
+        sourceLanguage: 'en' as const,
+        targetLanguages: ['it' as const, 'de' as const],
+        answer: { additionalProperties: false, it: 'Ognuna di queste.', de: 'Jede davon.' },
+        expected: { it: 'Ognuna di queste.', de: 'Jede davon.' },
+      },
+    ];
+
+    for (const { name, sourceLanguage, targetLanguages, answer, expected } of wrapped) {
+      it(`passes the schema and keeps the translations: ${name}`, async () => {
+        const key = await createApiKey();
+        generateObject.mockResolvedValue(aiResult(answer));
+
+        const out = await translateWithAI({
+          i18nKeylessApiKey: key.key,
+          key: 'Source',
+          sourceLanguage,
+          targetLanguages,
+        });
+
+        // generateObject is mocked: the schema it would validate with is checked here.
+        expect(generateObject.mock.calls[0][0].schema.safeParse(answer).success).toBe(true);
+        expect(out).toEqual(expected);
+      });
+    }
+
+    // Mistral answered fr -> en this way 4 times out of 5 in a live run. The text is English
+    // under the source code: written as is, it lands in the French cell.
+    it('never returns a language that was not asked for', async () => {
+      const key = await createApiKey();
+      generateObject.mockResolvedValue(aiResult({ fr: 'I feel the satisfaction of success.' }));
+
+      const out = await translateWithAI({
+        i18nKeylessApiKey: key.key,
+        key: 'Je ressens la satisfaction du succès.',
+        sourceLanguage: 'fr',
+        targetLanguages: ['en'],
+      });
+
+      expect(out).toEqual({});
+    });
+
+    it('prefers the flat translations when the top level already holds a target', async () => {
+      const key = await createApiKey();
+      generateObject.mockResolvedValue(aiResult({ en: 'Hello', notes: { en: 'Hi' } }));
+
+      const out = await translateWithAI({
+        i18nKeylessApiKey: key.key,
+        key: 'Bonjour',
+        sourceLanguage: 'fr',
+        targetLanguages: ['en'],
+      });
+
+      expect(out).toEqual({ en: 'Hello' });
+    });
+  });
+
+  // The system prompt used to be JSON.stringify of the Zod schema: its internals
+  // (`_def`, `typeName`, `~standard`), which is what confused the model in the first place.
+  it('sends no Zod internals in the system prompt', async () => {
+    const key = await createApiKey();
+    generateObject.mockResolvedValue(aiResult({ en: 'Hello' }));
+
+    await translateWithAI({
+      i18nKeylessApiKey: key.key,
+      key: 'Bonjour',
+      sourceLanguage: 'fr',
+      targetLanguages: ['en'],
+    });
+
+    const system = generateObject.mock.calls[0][0].system;
+    expect(system).not.toMatch(/_def|typeName|~standard/);
+    expect(system).toContain('flat JSON object');
   });
 
   // Simplified and Traditional are not mutually readable, so the code alone is not enough

@@ -158,4 +158,43 @@ describe('repairIcuMessage', () => {
     expect(repairIcuMessage('{count, plural, one {a}}', 'fr', { plural: 'cardinal' })).toBeNull();
     expect(repairIcuMessage(GENDER, 'fr', { select: { gender: ['male'] } })).toBeNull();
   });
+
+  // Mistral answered this way for about half the plural calls in a live run, the corrective
+  // call included: valid ICU, but the SDK fills {count}, so the validator rejects it.
+  it('turns # into {count} inside a count block', () => {
+    const live = '{count, plural, one {# item in your cart} other {# items in your cart}}';
+    expect(repairIcuMessage(live, 'en', { plural: 'cardinal' })).toBe(
+      '{count, plural, one {{count} item in your cart} other {{count} items in your cart}}',
+    );
+    // with a missing category to fill as well
+    expect(
+      repairIcuMessage('{count, plural, one {# article} other {# articles}}', 'fr', { plural: 'cardinal' }),
+    ).toBe('{count, plural, one {{count} article} other {{count} articles} many {{count} articles}}');
+    // a plural nested in a select, and a select nested in a plural
+    const spec = { plural: 'cardinal' as const, select: { gender: ['male'] } };
+    expect(
+      repairIcuMessage(
+        '{gender, select, male {{count, plural, one {# ami} other {# amis}}} other {{count, plural, one {# personne} other {# personnes}}}}',
+        'en',
+        spec,
+      ),
+    ).toBe(
+      '{gender, select, male {{count, plural, one {{count} ami} other {{count} amis}}} other {{count, plural, one {{count} personne} other {{count} personnes}}}}',
+    );
+    expect(
+      repairIcuMessage(
+        '{count, plural, one {{gender, select, male {# ami} other {# amie}}} other {{gender, select, male {# amis} other {# amies}}}}',
+        'en',
+        spec,
+      ),
+    ).toBe(
+      '{count, plural, one {{gender, select, male {{count} ami} other {{count} amie}}} other {{gender, select, male {{count} amis} other {{count} amies}}}}',
+    );
+    // a # outside any count block is text, and stays
+    expect(
+      repairIcuMessage('Rank #1: {count, plural, one {# item} other {# items}}', 'en', {
+        plural: 'cardinal',
+      }),
+    ).toBe('Rank #1: {count, plural, one {{count} item} other {{count} items}}');
+  });
 });

@@ -1,5 +1,6 @@
 import { generateObject } from 'ai';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import prisma from '~/prisma';
 import { capture } from '~/third-parties/sentry';
 import { isV3Lang, type V3Lang as SupportedLang } from '~/utils/langs';
@@ -33,8 +34,17 @@ interface TranslationResult {
   [language: string]: string;
 }
 
-// Define a Zod schema for the translation result
-const translationSchema = z.record(z.string(), z.string());
+/**
+ * What the model may answer with. Deliberately loose: a strict `record(string, string)`
+ * rejected whole answers whose translations were right but wrapped — `{"fr":{"en":"…"}}`,
+ * `{"dictionary":{"de":"…"}}`, a stray `"additionalProperties": false` — and the string
+ * then stayed untranslated, failing again on every request. `answerCells` reads the
+ * translations out of those shapes; `normaliseCodes` drops everything else.
+ */
+const translationSchema = z.record(z.string(), z.unknown());
+
+const SYSTEM_PROMPT =
+  'You are a translation service. Answer with one flat JSON object: each key is one of the language codes you are asked for, each value is the translated text as a string. No other keys, no nesting.';
 
 /**
  * Names the languages whose bare code is ambiguous to a model.
@@ -202,7 +212,7 @@ function formatPrompt(
 const EUROS_PER_TOKEN = 0.09 / 1000000;
 
 type ModelResponse = {
-  object: Record<string, string>;
+  object: Record<string, unknown>;
   response: { modelId: string; id: string; timestamp: Date };
   finishReason: string;
   usage: { promptTokens: number; completionTokens: number; totalTokens: number };
@@ -218,9 +228,7 @@ async function callModelWithRetries(prompt: string): Promise<ModelResponse> {
       schema: translationSchema, // Pass the Zod schema
       output: 'object',
       temperature: 0.3,
-      system: `You are a translation service. You must return a JSON object that conforms to the following schema: ${JSON.stringify(
-        translationSchema.describe('A JSON object where keys are language codes and values are translations'),
-      )}`,
+      system: SYSTEM_PROMPT,
     });
   let lastError: unknown;
   let attempt = 0;
@@ -251,7 +259,8 @@ async function recordModelCall(
       apiKey: i18nKeylessApiKey,
       user_request_primary_language: sourceLanguage,
       user_request_target_languages: targets.join(','),
-      user_response_object: response.object,
+      // the model's answer as parsed, wrapper included: it is JSON by construction
+      user_response_object: response.object as Prisma.InputJsonObject,
       modelId: response.response.modelId,
       finishReason: response.finishReason,
       promptTokens: response.usage.promptTokens,
@@ -302,7 +311,7 @@ const aliasToSchema: Record<string, SupportedLang> = {
   gr: 'el',
 };
 
-function normaliseCodes(translations: Record<string, string>): TranslationResult {
+function normaliseCodes(translations: Record<string, unknown>): TranslationResult {
   const finalTranslations: TranslationResult = {};
   for (const [rawLang, value] of Object.entries(translations)) {
     const lang = aliasToSchema[rawLang] ?? aliasToSchema[rawLang.toLowerCase()] ?? rawLang;
@@ -312,6 +321,32 @@ function normaliseCodes(translations: Record<string, string>): TranslationResult
     finalTranslations[lang] = value;
   }
   return finalTranslations;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The translations in what the model answered, for the asked targets only. Flat is the
+ * norm; when no target sits at the top level, the first nested object that holds one is
+ * the answer (the model wrapped it under the source language, or under a name of its own).
+ * Never a language that was not asked for: answered `{"fr": "<the English>"}` for fr -> en,
+ * the English would otherwise be written into the French cell.
+ */
+function answerCells(answer: Record<string, unknown>, targets: SupportedLang[]): TranslationResult {
+  const onlyTargets = (cells: TranslationResult) => {
+    const kept: TranslationResult = {};
+    for (const lang of targets) if (cells[lang] !== undefined) kept[lang] = cells[lang];
+    return kept;
+  };
+  const flat = onlyTargets(normaliseCodes(answer));
+  if (Object.keys(flat).length > 0) return flat;
+  for (const value of Object.values(answer)) {
+    if (!isPlainObject(value)) continue;
+    const nested = onlyTargets(normaliseCodes(value));
+    if (Object.keys(nested).length > 0) return nested;
+  }
+  return flat;
 }
 
 /** Every target whose message is missing or wrong, with the reason worded for the model. */
@@ -341,7 +376,7 @@ async function translateWithAIUncoalesced(
   try {
     const response = await callModelWithRetries(prompt);
     await recordModelCall(i18nKeylessApiKey, sourceLanguage, uniqueTargetLangs, response);
-    const finalTranslations = normaliseCodes(response.object);
+    const finalTranslations = answerCells(response.object, uniqueTargetLangs);
     if (!format) {
       return finalTranslations;
     }
@@ -362,7 +397,7 @@ async function translateWithAIUncoalesced(
       ].join('\n');
       const second = await callModelWithRetries(retryPrompt);
       await recordModelCall(i18nKeylessApiKey, sourceLanguage, failing, second);
-      const corrected = normaliseCodes(second.object);
+      const corrected = answerCells(second.object, failing);
       for (const lang of failing) {
         if (corrected[lang] !== undefined) finalTranslations[lang] = corrected[lang];
       }
