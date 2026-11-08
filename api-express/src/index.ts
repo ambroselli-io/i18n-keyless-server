@@ -189,7 +189,7 @@ async function start() {
   app.use(sendError);
 
   // Start the server
-  app.listen(PORT, () => {
+  app.listen(Number(PORT), process.env.HOST || "0.0.0.0", () => {
     console.log(`RUN ON PORT ${PORT}`);
     bootPing();
   });
