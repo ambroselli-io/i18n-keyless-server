@@ -78,16 +78,50 @@ describe('POST /translate — validation', () => {
     expect(res.body.error).toContain('max 2000');
   });
 
-  it('400s on a context longer than 200 chars', async () => {
+  it('accepts a 215-char context — a screen description plus a style instruction', async () => {
+    // The real case that was refused at 200: every coloured onboarding title of an app
+    // carried the same 145-char instruction after its screen's context, and stayed untranslated.
+    const key = await createApiKey();
+    const context = 'Onboarding, screen 3: the title above the goal picker. '.padEnd(215, 'x');
+    const res = await post(key.key, { key: 'Bonjour', context, languages: ['en'], primaryLanguage: 'fr' });
+    expect(res.status).toBe(200);
+  });
+
+  it('accepts a context of exactly 1000 bytes', async () => {
     const key = await createApiKey();
     const res = await post(key.key, {
       key: 'Bonjour',
-      context: 'c'.repeat(201),
+      context: 'c'.repeat(1000),
+      languages: ['en'],
+      primaryLanguage: 'fr',
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('400s on a context longer than 1000 bytes', async () => {
+    const key = await createApiKey();
+    const res = await post(key.key, {
+      key: 'Bonjour',
+      context: 'c'.repeat(1001),
       languages: ['en'],
       primaryLanguage: 'fr',
     });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/context is too long/);
+    expect(res.body.error).toContain('max 1000');
+  });
+
+  it('counts the context in UTF-8 bytes, not characters — the index holds bytes', async () => {
+    const key = await createApiKey();
+    // 400 characters, 1200 bytes: under a character cap, over the index budget.
+    const res = await post(key.key, {
+      key: 'Bonjour',
+      context: '語'.repeat(400),
+      languages: ['en'],
+      primaryLanguage: 'fr',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('1200 bytes');
   });
 
   it('400s on a namespace longer than 200 chars', async () => {

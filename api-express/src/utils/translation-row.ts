@@ -168,7 +168,12 @@ export function toWireLangList(list: string | null | undefined, dialect: Dialect
  * Two of them are a storage rule and one is not. `Translations_identity_key` —
  * `(api_key, source_lang, source_hash, context, namespace)` — is a Postgres B-tree unique
  * index, capped at ~2704 bytes per entry, and `source_hash` is fixed-width: only `context`
- * and `namespace` can overflow it, which is why both are 200.
+ * and `namespace` can overflow it. The budget: api_key (21) + source_lang (<= 7) +
+ * source_hash (64) + namespace (200 chars, <= 800 bytes) + tuple and varlena headers
+ * (< 50) leaves ~1750 bytes, so `context` is capped at 1000 bytes — counted in UTF-8,
+ * because 1000 CJK characters would be 3000 bytes. It used to be 200 characters, which
+ * refused real contexts (a screen description plus a style instruction) for no storage
+ * reason. Never truncate instead: the context is part of the row's identity.
  *
  * The 2000 on the source text defends nothing in the database — the index never holds the
  * text. It is a quality rule: one request has to stay one small, checkable translation job.
@@ -179,6 +184,9 @@ export function toWireLangList(list: string | null | undefined, dialect: Dialect
  * Shared by `POST /translate` and the migration import so a string that one accepts is never
  * refused by the other — a half-imported dictionary is worse than a refused one.
  */
+/** The cap on `context`, in UTF-8 bytes. See `rowLimitsError`. */
+export const MAX_CONTEXT_BYTES = 1000;
+
 export function rowLimitsError(
   sourceText: string,
   context: string | undefined,
@@ -193,8 +201,12 @@ export function rowLimitsError(
       'one-sentence summary of it. https://docs.i18n-keyless.com/docs/guides/long-form-content'
     );
   }
-  if (typeof context === 'string' && context.length > 200) {
-    return `Translation context is too long (${context.length} chars, max 200).`;
+  if (typeof context === 'string' && Buffer.byteLength(context, 'utf8') > MAX_CONTEXT_BYTES) {
+    return (
+      `Translation context is too long (${Buffer.byteLength(context, 'utf8')} bytes in UTF-8, max ` +
+      `${MAX_CONTEXT_BYTES}). The context is a hint for the translator and part of the row's identity: ` +
+      'one or two sentences are enough.'
+    );
   }
   if (namespace.length > 200) {
     return `Namespace is too long (${namespace.length} chars, max 200).`;

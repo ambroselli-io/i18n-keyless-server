@@ -14,11 +14,13 @@ import type {
   Translations,
 } from 'i18n-keyless-core';
 import {
+  langColumn,
   splitLangList,
   toV3OrUndefined,
   toWire,
   WIRE_LANGS,
   type Dialect,
+  type V3Lang,
   type WireLang,
 } from '~/utils/langs';
 import { sourceHash } from '~/utils/translation-row';
@@ -375,7 +377,7 @@ router.post(
           const chunk = keys.slice(i, i + CHUNK);
           try {
             // stamp last_used on the exact per-namespace rows (key, context, namespace).
-            await prisma.translations.updateMany({
+            const { count } = await prisma.translations.updateMany({
               where: {
                 api_key: apiKeyInfos.key,
                 source_lang: primaryLanguage,
@@ -390,6 +392,14 @@ router.post(
                 last_used_at: lastUsedAt,
               },
             });
+            // A UGC key (`originLanguage`) reaches the SDK, and comes back here, as the raw
+            // text in its origin language, while the row is keyed by its primary-language
+            // translation: the statement above never matches it, so its last_used_at stayed at
+            // its creation date for good. Only when some keys missed, match them again on the
+            // origin cells of the languages this namespace actually holds UGC in.
+            if (count < chunk.length) {
+              await stampUgcRows(apiKeyInfos.key, primaryLanguage, namespace, chunk, lastUsedAt);
+            }
           } catch (error) {
             console.error(error);
             console.log({ api_key: apiKeyInfos.key, namespace, lastUsedAt, keys: chunk.length });
@@ -405,6 +415,41 @@ router.post(
     },
   ),
 );
+
+/**
+ * Stamps `last_used_at` on the UGC rows whose origin-language cell is one of `keys`. The
+ * origin languages are read first (`origin_language` lists them), so the statement only
+ * names the columns this namespace uses, usually one or two.
+ */
+async function stampUgcRows(
+  apiKey: string,
+  primaryLanguage: V3Lang,
+  namespace: string,
+  keys: Array<{ sourceText: string; context: string }>,
+  lastUsedAt: string,
+) {
+  const where = { api_key: apiKey, source_lang: primaryLanguage, namespace, origin_language: { not: '' } };
+  const lists = await prisma.translations.findMany({
+    where,
+    select: { origin_language: true },
+    distinct: ['origin_language'],
+  });
+  const originLanguages = [
+    ...new Set(lists.flatMap(({ origin_language }) => splitLangList(origin_language))),
+  ]
+    .map((lang) => toV3OrUndefined(lang))
+    .filter((lang): lang is V3Lang => Boolean(lang) && lang !== primaryLanguage);
+  if (originLanguages.length === 0) return;
+  await prisma.translations.updateMany({
+    where: {
+      ...where,
+      OR: originLanguages.flatMap((lang) =>
+        keys.map(({ sourceText, context }) => ({ [langColumn(lang)]: sourceText, context })),
+      ),
+    },
+    data: { last_used_at: lastUsedAt },
+  });
+}
 
 /**
  * Both dialects are accepted here and canonicalised right after. Validating against

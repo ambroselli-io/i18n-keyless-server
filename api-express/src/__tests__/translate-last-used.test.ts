@@ -196,6 +196,60 @@ describe('POST /translate/last-used-translations — resilience', () => {
   });
 });
 
+describe('POST /translate/last-used-translations — UGC rows (originLanguage)', () => {
+  it('stamps a UGC row reported by its raw origin-language text', async () => {
+    const key = await createApiKey();
+    await createFrenchRow(key.key, {
+      fr: 'Bonjour le monde',
+      es: 'Hola mundo',
+      en: 'Hello world',
+      namespace: 'product-1',
+      origin_language: 'es',
+      last_used_at: '2026-01-01',
+    });
+    await createFrenchRow(key.key, { fr: 'Taille', en: 'Size', namespace: 'product-1', last_used_at: '2026-01-01' });
+
+    const res = await postUsage(key.key, {
+      primaryLanguage: 'fr',
+      translationsUsageByNamespace: { 'product-1': { 'Hola mundo': '2026-08-04', Taille: '2026-08-04' } },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await lastUsed(key.key, 'Bonjour le monde', 'product-1')).toBe('2026-08-04');
+    expect(await lastUsed(key.key, 'Taille', 'product-1')).toBe('2026-08-04');
+  });
+
+  it('matches the origin cell only on UGC rows of the same namespace and context', async () => {
+    const key = await createApiKey();
+    // A regular row whose Spanish cell holds the same text: not a UGC row, never stamped by it.
+    await createFrenchRow(key.key, { fr: 'Salut', es: 'Hola', namespace: 'product-1', last_used_at: '2026-01-01' });
+    await createFrenchRow(key.key, {
+      fr: 'Bonjour',
+      es: 'Hola',
+      namespace: 'product-2',
+      origin_language: 'es',
+      last_used_at: '2026-01-01',
+    });
+    await createFrenchRow(key.key, {
+      fr: 'Coucou',
+      es: 'Hola',
+      context: 'greeting',
+      namespace: 'product-1',
+      origin_language: 'es',
+      last_used_at: '2026-01-01',
+    });
+
+    await postUsage(key.key, {
+      primaryLanguage: 'fr',
+      translationsUsageByNamespace: { 'product-1': { Hola: '2026-08-04' } },
+    });
+
+    expect(await lastUsed(key.key, 'Salut', 'product-1')).toBe('2026-01-01');
+    expect(await lastUsed(key.key, 'Bonjour', 'product-2')).toBe('2026-01-01');
+    expect(await lastUsed(key.key, 'Coucou', 'product-1')).toBe('2026-01-01');
+  });
+});
+
 describe('POST /translate/last-used-translations — database failure', () => {
   it('swallows a write failure and still 200s (French primary)', async () => {
     const key = await createApiKey();
