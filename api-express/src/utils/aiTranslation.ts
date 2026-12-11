@@ -9,7 +9,7 @@ import { REFUSED_FINISH_REASON, refusalReason } from '~/service/ai-status';
 import { alertOnProviderChange } from '~/service/alert-webhook';
 import {
   hasSpec,
-  pluralCategoriesFor,
+  describePluralCategories,
   repairIcuMessage,
   validateIcuMessage,
   PLURAL_VARIABLE,
@@ -176,12 +176,12 @@ function formatPrompt(
   if (format.plural) {
     const kind = format.plural === 'ordinal' ? 'selectordinal' : 'plural';
     const perLanguage = targets
-      .map((lang) => `${lang}: ${pluralCategoriesFor(lang, format.plural!).join(', ')}`)
+      .map((lang) => `${lang}: ${describePluralCategories(lang, format.plural!)}`)
       .join('; ');
     lines.push(
       `- \`${PLURAL_VARIABLE}\`: a number${
         format.plural === 'ordinal' ? ' used as a rank (1st, 2nd, 3rd)' : ''
-      }. For every language write an ICU MessageFormat block \`{${PLURAL_VARIABLE}, ${kind}, ...}\` whose branch categories are EXACTLY these, no more, no fewer — ${perLanguage}. Inside a branch write \`{${PLURAL_VARIABLE}}\` where the number goes (never \`#\`, never the number in words); a branch may leave the number out when the language does not need it there (for example "Un article" for one).`,
+      }. For every language write an ICU MessageFormat block \`{${PLURAL_VARIABLE}, ${kind}, ...}\` whose branch categories are EXACTLY these, no more, no fewer — ${perLanguage}. The numbers after each category are the numbers it covers: write each branch for those numbers, whatever its name suggests. For example in French, Spanish, Italian, Portuguese and Catalan, \`other\` is the ordinary plural (2, 3, 7 jours) and \`many\` only covers round millions (1 000 000 de jours). Inside a branch write \`{${PLURAL_VARIABLE}}\` where the number goes (never \`#\`, never the number in words); a branch may leave the number out when the language does not need it there (for example "Un article" for one).`,
     );
   }
   for (const [variable, values] of Object.entries(format.select ?? {})) {

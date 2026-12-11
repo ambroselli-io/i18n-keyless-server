@@ -134,6 +134,110 @@ export function pluralCategoriesFor(lang: string, type: PluralType): string[] {
   return type === 'cardinal' ? ['one', 'other'] : ['other'];
 }
 
+/** The numbers `pluralSamplesFor` tries, in order: integers first, then decimals for the categories only they reach (Russian `other`). */
+const SAMPLE_CANDIDATES: number[] = [
+  ...Array.from({ length: 1001 }, (_, n) => n),
+  1000000,
+  2000000,
+  10000000,
+  0.5,
+  1.5,
+  2.5,
+];
+const MAX_SAMPLES = 5;
+
+/**
+ * A few numbers per CLDR category of a language, from `Intl.PluralRules`. The model is
+ * given these with the category names: a name alone misleads it. French, Spanish,
+ * Italian, Portuguese and Catalan have `one`, `many` and `other`, and `many` is not "the
+ * plural": it only covers round millions ("1 000 000 de jours"), `other` is the ordinary
+ * plural (2, 3, 7). Asked for the names alone, the model put the singular in `other`
+ * ("7 jour").
+ */
+export function pluralSamplesFor(lang: string, type: PluralType): Record<string, number[]> {
+  const samples: Record<string, number[]> = {};
+  for (const category of pluralCategoriesFor(lang, type)) samples[category] = [];
+  let rules: Intl.PluralRules | null = null;
+  try {
+    rules = new Intl.PluralRules(lang, { type });
+  } catch {
+    // no samples: the names alone, as before
+  }
+  if (!rules) return samples;
+  for (const n of SAMPLE_CANDIDATES) {
+    const integer = Number.isInteger(n);
+    if (type === 'ordinal' && !integer) continue;
+    const list = samples[rules.select(n)];
+    // a decimal only names a category no integer reaches
+    if (!integer && list && list.some(Number.isInteger)) continue;
+    if (list && list.length < MAX_SAMPLES) list.push(n);
+  }
+  return samples;
+}
+
+/** `one (0, 1), many (1000000, 2000000), other (2, 3, 4, 5, 6)`: the categories of a language, with their numbers. */
+export function describePluralCategories(lang: string, type: PluralType): string {
+  return Object.entries(pluralSamplesFor(lang, type))
+    .map(([category, numbers]) => (numbers.length ? `${category} (${numbers.join(', ')})` : category))
+    .join(', ');
+}
+
+/** A branch body reduced to its words: no `{count}`, one space, lower case. */
+function wordsOf(body: string): string {
+  return body
+    .replace(new RegExp(`\\{${PLURAL_VARIABLE}\\}`, 'g'), ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * True when two texts have the same words but one, and that word is the same word with
+ * another ending ("jour" / "jours", "giorno" / "giorni"): the singular and the plural of
+ * one noun. Where `many` only covers millions it is `other` plus a preposition ("jours" /
+ * "de jours") or `other` itself, never another inflection of it.
+ */
+function inflectedApart(a: string, b: string): boolean {
+  const left = a.split(' ');
+  const right = b.split(' ');
+  if (a === b || left.length !== right.length) return false;
+  const differing = left.map((word, i) => [word, right[i]]).filter(([x, y]) => x !== y);
+  return differing.every(([x, y]) => {
+    let common = 0;
+    while (common < x.length && common < y.length && x[common] === y[common]) common++;
+    return common >= 3 && common >= Math.min(x.length, y.length) - 1;
+  });
+}
+
+/**
+ * The mistake the category names invite (see `pluralSamplesFor`): in a language whose
+ * `many` only covers millions, `other` written as the singular and `many` as the plural,
+ * which renders "7 jour". Detected when `many` and `other` hold the same noun with two
+ * endings (`inflectedApart`). The right answer ("{count} jours" / "{count} de
+ * jours") and an identical `many` / `other` both pass. Null when the block is fine.
+ */
+function pluralShapeProblem(block: IcuBlock, lang: string, type: PluralType): string | null {
+  if (type !== 'cardinal') return null;
+  const other = block.branches.other;
+  if (other === undefined) return null;
+  const samples = pluralSamplesFor(lang, type);
+  for (const [category, numbers] of Object.entries(samples)) {
+    if (category === 'other' || numbers.length === 0 || numbers.some((n) => n < 1000000)) continue;
+    const body = block.branches[category];
+    if (body === undefined) continue;
+    if (!inflectedApart(wordsOf(body), wordsOf(other))) continue;
+    return `in ${lang}, "other" covers the ordinary plural (${samples.other
+      .filter((n) => n >= 2)
+      .slice(0, 3)
+      .join(
+        ', ',
+      )}, ...) and must be written as a plural, not as the singular; "${category}" only covers round millions (${
+      numbers[0]
+    })`;
+  }
+  return null;
+}
+
 /** True when a spec asks for anything at all. */
 export function hasSpec(spec: MessageFormatSpec | undefined): spec is MessageFormatSpec {
   return !!spec && (!!spec.plural || Object.keys(spec.select ?? {}).length > 0);
@@ -248,6 +352,7 @@ export function messageSatisfies(text: string | null | undefined, spec: MessageF
  * - exactly the CLDR categories of `lang` on the `count` block(s) (`=N` extras allowed),
  * - for each select variable, branches = the values plus `other`, nothing else,
  * - no block on a variable the spec does not name, no `#` (the SDK fills `{count}`),
+ * - no singular in `other` where `many` only covers millions (`pluralShapeProblem`),
  * - a message that is nothing but text when the spec asks for a block is wrong too.
  */
 export function validateIcuMessage(text: string, lang: string, spec: MessageFormatSpec): string | null {
@@ -278,6 +383,8 @@ export function validateIcuMessage(text: string, lang: string, spec: MessageForm
       for (const body of Object.values(block.branches)) {
         if (body.includes('#')) return `use {${PLURAL_VARIABLE}} for the number, never #`;
       }
+      const shape = pluralShapeProblem(block, lang, spec.plural);
+      if (shape) return shape;
     }
   }
   for (const [variable, values] of Object.entries(spec.select ?? {})) {

@@ -11,6 +11,8 @@ import {
   messageSatisfies,
   validateIcuMessage,
   repairIcuMessage,
+  pluralSamplesFor,
+  describePluralCategories,
 } from '~/utils/icu-message';
 
 const RU =
@@ -139,6 +141,57 @@ describe('validateIcuMessage', () => {
       /unexpected block on "count"/,
     );
     expect(validateIcuMessage('', 'ru', { plural: 'cardinal' })).toMatch(/empty/);
+  });
+});
+
+describe('the singular written in other (the "7 jour" bug)', () => {
+  // Stored on a real instance: the model read French `many` as "the plural".
+  const reversed = '{count, plural, one {un jour} many {{count} jours} other {{count} jour}}';
+
+  it('gives the model the numbers of each category, not the names alone', () => {
+    const fr = pluralSamplesFor('fr', 'cardinal');
+    expect(fr.other).toEqual([2, 3, 4, 5, 6]);
+    expect(fr.many).toEqual([1000000, 2000000, 10000000]);
+    expect(fr.one).toEqual([0, 1]);
+    expect(describePluralCategories('fr', 'cardinal')).toBe(
+      'many (1000000, 2000000, 10000000), one (0, 1), other (2, 3, 4, 5, 6)',
+    );
+    // Russian `other` is reached by decimals only
+    expect(pluralSamplesFor('ru', 'cardinal').other).toEqual([0.5, 1.5, 2.5]);
+    expect(describePluralCategories('en', 'ordinal')).toBe(
+      'few (3, 23, 33, 43, 53), one (1, 21, 31, 41, 51), other (0, 4, 5, 6, 7), two (2, 22, 32, 42, 52)',
+    );
+  });
+
+  it('rejects other written as the singular where many only covers millions', () => {
+    for (const [lang, text] of [
+      ['fr', reversed],
+      ['fr-CA', reversed],
+      ['es', '{count, plural, one {un día} many {{count} días} other {{count} día}}'],
+      ['it', '{count, plural, one {un giorno} many {{count} giorni} other {{count} giorno}}'],
+      ['pt', '{count, plural, one {um dia} many {{count} dias} other {{count} dia}}'],
+      ['fr', 'Il y a {count, plural, one {{count} jour} many {{count} jours} other {{count} jour}} !'],
+    ]) {
+      expect(validateIcuMessage(text, lang, { plural: 'cardinal' })).toMatch(
+        /"other" covers the ordinary plural \(2, 3, 4, \.\.\.\).*"many" only covers round millions/,
+      );
+    }
+    // the repair does not turn it into a valid cell
+    expect(repairIcuMessage(reversed, 'fr', { plural: 'cardinal' })).toBeNull();
+  });
+
+  it('accepts the right forms', () => {
+    for (const [lang, text] of [
+      ['fr', '{count, plural, one {un jour} many {{count} de jours} other {{count} jours}}'],
+      ['fr', '{count, plural, one {{count} jour} many {{count} jours} other {{count} jours}}'],
+      ['es', '{count, plural, one {un día} many {{count} de días} other {{count} días}}'],
+      ['it', '{count, plural, one {un giorno} many {{count} di giorni} other {{count} giorni}}'],
+      ['pt', '{count, plural, one {um dia} many {{count} dias} other {{count} dias}}'],
+      ['fr', '{count, plural, one {{count} mois} many {{count} mois} other {{count} mois}}'],
+      ['en', '{count, plural, one {one day} other {{count} days}}'],
+    ]) {
+      expect(validateIcuMessage(text, lang, { plural: 'cardinal' })).toBeNull();
+    }
   });
 });
 

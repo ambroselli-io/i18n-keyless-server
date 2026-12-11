@@ -590,8 +590,12 @@ describe('translateWithAI — plurals and select (format)', () => {
     expect(out).toEqual({ fr: FR, ru: RU });
     const prompt: string = generateObject.mock.calls[0][0].prompt;
     expect(prompt).toContain('Template: "{count} articles"');
-    expect(prompt).toContain('fr: many, one, other');
-    expect(prompt).toContain('ru: few, many, one, other');
+    // each category with the numbers it covers: French `many` is not "the plural"
+    expect(prompt).toContain('fr: many (1000000, 2000000, 10000000), one (0, 1), other (2, 3, 4, 5, 6)');
+    expect(prompt).toContain(
+      'ru: few (2, 3, 4, 22, 23), many (0, 5, 6, 7, 8), one (1, 21, 31, 41, 51), other (0.5, 1.5, 2.5)',
+    );
+    expect(prompt).toContain('`many` only covers round millions');
     expect(prompt).toContain('{count, plural, ...}');
     expect(prompt).toContain('never `#`');
     expect(prompt).toContain('as values: fr, ru.');
